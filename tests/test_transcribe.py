@@ -88,7 +88,8 @@ def test_transcribe_persists_segments_and_reuses_cache(tmp_path: Path, ffmpeg: F
     assert len(FakeWhisperModel.calls) == 1
     assert FakeWhisperModel.calls[0]["language"] == "zh"
     assert FakeWhisperModel.calls[0]["model"] == "tiny"
-    assert FakeWhisperModel.calls[0]["vad_filter"] is True
+    assert FakeWhisperModel.calls[0]["vad_filter"] is False
+    assert FakeWhisperModel.calls[0]["condition_on_previous_text"] is False
     assert "简体中文" in FakeWhisperModel.calls[0]["initial_prompt"]
     assert isinstance(FakeWhisperModel.calls[0]["audio"], np.ndarray)
     assert FakeWhisperModel.calls[0]["audio"].dtype == np.float32

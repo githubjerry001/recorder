@@ -170,7 +170,13 @@ class TranscriptionService:
                     audio_samples,
                     language=language,
                     beam_size=5,
-                    vad_filter=True,
+                    # Silero's default VAD dropped 4:28.6 of a real 4:58.2 microphone
+                    # recording, including speech it scored below 0.1. Decode every
+                    # window instead of treating low VAD confidence as silence.
+                    vad_filter=False,
+                    # Do not carry generated text into the next window. On the same
+                    # recording that worsened repetition and made decoding ~9x slower.
+                    condition_on_previous_text=False,
                     initial_prompt=initial_prompt,
                 )
                 detected_language = str(getattr(info, "language", language or "unknown"))

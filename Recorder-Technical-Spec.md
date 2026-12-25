@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | 当前实现的技术基线（As-Built）；供代码审查、移植、重建和维护使用 |
-| 对应源码 | 版本 1.0.0 · 功能基线 Git `a5169d5`（2026-12-25 粤语功能后状态）；本次提交只同步文档 |
+| 对应源码 | 版本 1.0.0 · 功能基线 Git `a5169d5`（2026-12-25 粤语功能后状态）+ 完整转录修复 |
 | 平台 | Windows 11 x64；Windows 专用原生接口，不能假定可在 Linux/macOS 直接运行 |
 | 相关文档 | [功能说明书](Recorder-Functional-Spec.md) · [开发计划](Recorder-Plan.md) · [README](README.md) · [第三方声明](THIRD_PARTY_NOTICES.md) |
 
@@ -250,7 +250,7 @@ elif requested == "zh": language, prompt = "zh", SIMPLIFIED_PROMPT
 else: language, prompt = requested, None
 ```
 
-调用 `WhisperModel.transcribe(audio_samples, language=language, beam_size=5, vad_filter=True, initial_prompt=prompt)`。faster-whisper 的词表有 yue code，但 bundled tiny/base/small `model.num_languages=99` 不含可用 yue 输出；强传 `language="yue"` 实测空输出或乱码，因此不能简单把界面 yue 直接透传。选 B 提示词在三条 zh-HK 合成样本上比无提示/其它候选更稳定保留粤语口语繁体；效果仍受声学模型上限约束，可能同音替代。日志完成记录 `recording_id,segments,language,requested_language`，只有段数/语言不写正文。
+调用 `WhisperModel.transcribe(audio_samples, language=language, beam_size=5, initial_prompt=prompt, vad_filter=False, condition_on_previous_text=False)`。默认 CPU int8、`small`。faster-whisper 1.2.1 默认 `vad_filter=False`、`condition_on_previous_text=True`；本服务显式关闭 VAD，且不向下一窗口传递采样生成的文本。VAD 在真实 298.22 秒人声上以默认阈值过滤掉 268.556 秒，是“显示已完成但文本大幅缺失”的根因；调低阈值只是部分恢复且更慢，因此不用阈值修补。关闭条件继承后，每个窗口只依赖自身音频与初始提示词，避免重复/续写放大；实测真实录音的纯模型对照 `vad_filter=False, condition_on_previous_text=False` 从 15 段/175 字符提升为 157 段/1321 字符，覆盖到 296.16 秒，耗时约 89 秒（旧 VAD 路径 22.4 秒；开启条件继承的对照约 813 秒，因此不作为默认）。这是用量与时间覆盖的完整性修复；小模型仍会误认同音字、专名和少量短句重复，不能保证逐字稿。faster-whisper 的词表有 yue code，但 bundled tiny/base/small `model.num_languages=99` 不含可用 yue 输出；强传 `language="yue"` 实测空输出或乱码，因此不能简单把界面 yue 直接透传。选 B 提示词在三条 zh-HK 合成样本上比无提示/其它候选更稳定保留粤语口语繁体；效果仍受声学模型上限约束，可能同音替代。日志完成记录 `recording_id,segments,language,requested_language`，只有段数/语言不写正文。`tests/test_transcribe.py` 的模型调用契约断言 `vad_filter is False` 且 `condition_on_previous_text is False`，防止退回硬过滤/跨窗口续写。
 
 ### 12.3 线程、进度与生命周期
 
@@ -300,18 +300,18 @@ else: language, prompt = requested, None
 
 ### 14.2 实测产物与边界
 
-当前源码最终单文件在本机构建：`dist\Recorder.exe` **194,727,140 字节**，SHA-256 `F12CC0A2091FBAF49A99A9FDF75D3ED9D49F5BED626C358FC5F8E7653D5D783E`。已用全新隔离数据目录验证冻结 exe 的界面、真实录音/播放/设置/主题/导出/剪辑撤销/导入删除，以及 small 模型粤语输入实际3段：“請問地鐵站喺邊度呀?”、“行過前面兩個街口就見到啦。”、“多謝你幫手。”（见[验证记录](VALIDATION.md)）。不同机器/依赖补丁版本/构建环境可能生成不同字节数与哈希，这组数值是交付快照非稳定复现值；验收看能力不盯哈希。**未代码签名**：移动/下载到其他电脑可触发 SmartScreen/MOTW；正确发布路径是可信代码签名/商店分发，不是要求用户关闭安全检查。此前本机实验性关闭开关不在源码、不随产物、不应作为重建步骤。
+当前源码最终单文件在本机构建：`dist\Recorder.exe` **194,726,728 字节**，SHA-256 `34D6D143C641486B7DCB5360C0FFCBB4B67DE2B791CE20E937992705BBFF660C`。已用全新隔离数据目录验证冻结 exe 的界面、真实录音/播放/设置/主题/导出/剪辑撤销/导入删除，以及 small 模型粤语输入实际3段：“請問地鐵站喺邊度呀?”、“行過前面兩個街口就見到啦。”、“多謝你幫手。”（见[验证记录](VALIDATION.md)）。最新完整转录修复又在冻结 exe 的「转录文本」窗口对真实 298.22 秒录音点击「重新转录」实测：进度约 9%→91%，约 61 秒完成后日志 157 段，SQLite 中为 157 个递增分段、1321 字符、首段 0.00 秒/末段 296.16 秒（覆盖 99.3%），相比旧实现 15 段/175 字符仅覆盖约 10%。不同机器/依赖补丁版本/构建环境可能生成不同字节数与哈希，这组数值是交付快照非稳定复现值；验收看能力不盯哈希。**未代码签名**：移动/下载到其他电脑可触发 SmartScreen/MOTW；正确发布路径是可信代码签名/商店分发，不是要求用户关闭安全检查。此前本机实验性关闭开关不在源码、不随产物、不应作为重建步骤。
 - `packaging/windows/` 与 `scripts/build_onedir.ps1` 是历史附加链路：onedir可生成约485MB目录版；MSIX曾用MakeAppx产出约200.8MB未签名包，签名/安装验收未完成，且不应假定其含最新粤语修复；主构建脚本不重建它们。`dist\Recorder-Portable`曾为嵌入式Python签名启动器+依赖数据目录的免SmartScreen实验替代，不是单文件，不一定同步最新代码，只保留作备选说明，不能代替当前主交付验收。
-- **单文件未内嵌仓库说明文档**：`README.md` 与 `THIRD_PARTY_NOTICES.md` 不在 onefile datas；设置页的许可/第三方按钮按 13.3 从解压运行环境的 `parents[3]` 寻址，因此只复制 exe 到另一台机器时这两个按钮通常提示“未找到文档”。这不影响录音/转录/导出核心功能；需要可点击许可/条款时随发布包另附对应文档，或后续把文件加入 datas 并在冻结态改用 `sys._MEIPASS` 定位（本次只同步文档，未改打包行为）。
-- 未启用UPX；归档大小主要来自Qt/PySide/faster-whisper/CTranslate2/NumPy/FFmpeg等。`hf_xet`原生模块与metadata、faster-whisper VAD资产、imageio ffmpeg是打包回归重点；缺任一分别导致下载退HTTP慢、推理NoSuchFile或编码探测失败。
+- **单文件未内嵌仓库说明文档**：`README.md` 与 `THIRD_PARTY_NOTICES.md` 不在 onefile datas；设置页的许可/第三方按钮按 13.3 从解压运行环境的 `parents[3]` 寻址，因此只复制 exe 到另一台机器时这两个按钮通常提示“未找到文档”。这不影响录音/转录/导出核心功能；需要可点击许可/条款时随发布包另附对应文档，或后续把文件加入 datas 并在冻结态改用 `sys._MEIPASS` 定位（完整转录修复未改打包脚本或归档资源布局）。
+- 未启用UPX；归档大小主要来自Qt/PySide/faster-whisper/CTranslate2/NumPy/FFmpeg等。`hf_xet`原生模块与metadata、faster-whisper VAD资产、imageio ffmpeg是打包依赖完整性检查点；当前推理已关闭 VAD 硬过滤，但 `collect_all("faster_whisper")` 仍会带入其 assets 目录的 ONNX（库代码仍可能导入/初始化相关模块，保留可避免冻结缺资源）。缺 hf_xet 元数据、传递资源或 FFmpeg 分别可导致下载退HTTP慢、库兼容/缺资源异常或编码探测失败。
 - 启动目录须可写（`runtime_tmpdir="."`）；如受限到不能解压，放普通可写目录运行。数据根回退可处理AppData/Temp拒绝，但不能挽救解压目录完全不可写。exe/onedir/MSIX均未签名，无法承诺任意机器直接运行无SmartScreen。
 
 ## 15. 质量保证与追踪
 
 - **自动测试**：13个文件78项（`pytest`快速CPU/FFmpeg真实子进程/临时SQLite；真实麦克风用状态机注入；Qt测试offscreen或pytest-qt）：`test_capture`、`test_ffmpeg`、`test_waveform`、`test_database`、`test_settings`、`test_paths`、`test_files`、`test_editing`、`test_recovery`、`test_transcribe`、`test_ui_regressions`、`test_trim_dialog`、`test_packaging_manifest`。`scripts/test.ps1`设PYTHONPATH=src并用venv跑 pytest与ruff；也手动 `python -m compileall -q src tests`。测试替身/假模型只验证调用契约，不能作为模型效果证据。
-- **实机证据**：完整环境与逐项结果见[VALIDATION.md](VALIDATION.md)，包括UI对照原Windows Recorder截图、内置/蓝牙真实WASAPI采集、M4A/MP3/WMA/FLAC/WAV编码、导出/导入/剪辑/撤销、small模型真实中文/粤语（合成TTS与人声样本边界）、模型下载HTTP/Xet与VAD冻结修复。历史段里旧测试数(69/72/73/74/76)与旧exe大小哈希属于当时里程碑，不是当前基线。
+- **实机证据**：完整环境与逐项结果见[VALIDATION.md](VALIDATION.md)，包括UI对照原Windows Recorder截图、内置/蓝牙真实WASAPI采集、M4A/MP3/WMA/FLAC/WAV编码、导出/导入/剪辑/撤销、small模型真实中文/粤语（合成TTS与人声样本边界）、模型下载HTTP/Xet与历史VAD资源冻结修复。最新完整转录修复的真实证据：298.22 秒人声录音的旧输出 15 段/175 字符（VAD 移除 268.556 秒）；修复后的纯模型对照与冻结 exe 界面重新转录均为 157 段/1321 字符、首末覆盖 0.00–296.16 秒，仅 4 处间隔超过 3 秒，界面等待约 61 秒。准确性限制没有被这条覆盖证据消除。历史段里旧测试数(69/72/73/74/76)与旧exe大小哈希属于当时里程碑，不是当前基线。
 - **合成2h音频**：720,000峰生成约6.1s、追踪峰值内存约12.11MB、512列约3.48ms/次；首次载入约4.62s（含提取入库），已缓存恢复约1.96s、工作集约172.9MB。是波形/内存证据，不等价实时2h录制稳定验证。
-- **已知技术限制**：CPU int8 only；分享接口无WinRT实现；无完整i18n层（中文UI为主，个别英文语言名/格式名）；冷启动源码实测约1.8–2.0s未达早期<1.5s；2h实时采集中断/磁盘持续增长未实测；small英文未单独验证；原生Windows依赖使Linux/macOS不可直接跑；未签名分发限制；单文件不内嵌许可/第三方文档；剪辑撤销的跨文件系统/数据库更新不是严格原子两阶段操作，失败窗口见第10节。
+- **已知技术限制**：CPU int8 only；分享接口无WinRT实现；无完整i18n层（中文UI为主，个别英文语言名/格式名）；冷启动源码实测约1.8–2.0s未达早期<1.5s；2h实时采集中断/磁盘持续增长未实测；small英文未单独验证；原生Windows依赖使Linux/macOS不可直接跑；未签名分发限制；单文件不内嵌许可/第三方文档；剪辑撤销的跨文件系统/数据库更新不是严格原子两阶段操作，失败窗口见第10节。转录已取消会漏掉大段语音的 VAD 硬过滤并禁用跨窗口条件继承，实测覆盖显著改善，但小模型仍可能误认同音字、专名、人名和重复短句，不能把“覆盖到尾部”宣传为逐字准确。
 
 ## 16. 变更与重建检查表
 

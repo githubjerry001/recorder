@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | **按已实现代码回填的工程重建计划**：把可交付基线拆成有先后依赖、可验收的里程碑，并标明真实完成状态和剩余风险 |
-| 当前基线 | 1.0.0 · 功能基线 Git `a5169d5`（含粤语转录、蓝牙热插拔、settings/data 回退等）；本次提交同步四份文档，并修正 `build_exe.bat` 一条指向旧便携版的过时提示，不改变应用行为或 exe 产物 |
+| 当前基线 | 1.0.0 · 功能基线 Git `a5169d5`（含粤语转录、蓝牙热插拔、settings/data 回退等）+ 完整转录修复（关闭 VAD 硬过滤、禁止跨窗口继承生成文本；真实 4:58 录音与冻结 exe 回归） |
 | 目标 | 在另一台 Windows 11 x64 机器上依据四份文档与源码重建“同功能”的程序，并能量化验收 |
 | 相关文档 | [功能说明书](Recorder-Functional-Spec.md) · [技术规范说明书](Recorder-Technical-Spec.md) · [README](README.md) · [验证记录](VALIDATION.md) |
 
@@ -41,7 +41,7 @@
 | W6 打包分发 | 单文件 exe、onedir、MSIX、便携夹 | 单文件/onedir/MSIX产物曾生成；**签名与MSIX安装验收未完成** | 全新克隆构建记录、冻结 exe 端到端 |
 | W7 文档与验收 | 四份文档同步、截图、证据、清理 | 本次更新完成；后续变更持续维护 | 文档交叉核对、测试/构建记录 |
 
-最新明确基线：自动测试 **78 passed**；当前单文件 **194,727,140 字节**、SHA-256 `F12CC0A2091FBAF49A99A9FDF75D3ED9D49F5BED626C358FC5F8E7653D5D783E`；通过源码与冻结 exe 的真实模型粤语 TTS 转录。
+最新明确基线：自动测试 **78 passed**（转录调用参数断言已更新）；当前单文件 **194,726,728 字节**、SHA-256 `34D6D143C641486B7DCB5360C0FFCBB4B67DE2B791CE20E937992705BBFF660C`；通过源码与冻结 exe 的真实模型粤语 TTS 转录，并用冻结 exe 对真实 298.22 秒录音重新转录得到 157 段/1321 字符、覆盖 0.00–296.16 秒（旧实现为 15 段/175 字符，仅约 29.664 秒被保留）。
 
 ## 3. 重建里程碑（按依赖执行）
 
@@ -88,16 +88,16 @@
 
 1. **高级设置 + 播放音量**：保存路径选择/打开、默认麦克风、降噪、语言、模型、音量滑块（仅会话）。验收：设置 JSON 字段变化、重启生效；音量不写盘。
 2. **库管理工具**：搜索名称/转录、三类排序、状态筛选、全选、批量M4A导出/回收站删除；验收搜索转义、筛选状态、重导出重名不覆盖、错误汇总。
-3. **转录服务/弹窗**：本地模型缓存检测、临时解码、CPU int8、beam5、VAD、语言提示词、成功缓存/强制重转、取消与日志；下载前确认、线程+排队信号、进度轮询、复制/点击跳转/关闭取消。验收 `test_transcribe.py` + 真实模型：缓存的 small 简体、粤语 TTS 三样本；首次下载通过HTTP或Xet落盘成功。粤语一定用 `zh` token+Cantonese prompt；不要把无效 `language="yue"` 当作实现简化。
+3. **转录服务/弹窗**：本地模型缓存检测、临时解码、CPU int8、beam5、**关闭 VAD 硬过滤（`vad_filter=False`）、禁用跨窗口生成文本继承（`condition_on_previous_text=False`）**、语言提示词、成功缓存/强制重转、取消与日志；下载前确认、线程+排队信号、进度轮询、复制/点击跳转/关闭取消。验收 `test_transcribe.py`（含两个参数的回归断言）+ 真实模型：缓存的 small 简体、粤语 TTS 三样本、用户4:58真实长录音的覆盖率/字符数前后对照；首次下载通过HTTP或Xet落盘成功。不要把旧版 `vad_filter=True` 或默认条件继承当作重建目标；不要仅降低VAD阈值充数。若模型默认行为变化，以显式参数和真实长样本回归为准。粤语一定用 `zh` token+Cantonese prompt；不要把无效 `language="yue"` 当作实现简化。
 4. **剪辑/撤销 UI**：选区预览、确认、后台执行、错误、undo启用。验收 `test_trim_dialog.py` + 实际文件流程。
 - **状态**：已完成。已知：分享面板未接通，仅复制路径提示；`small` 英文未单独实测；自动检测中文无简体提示可能繁体；合成TTS不等于人工听写准确率。
 
 ### M7 打包、冻结验证与文档交付
 
-- **任务**：编写 `build_exe.bat`/`compile.bat`；PyInstaller spec收齐 QtMultimedia、imageio_ffmpeg、faster_whisper VAD、ctranslate2、onnxruntime、hf_xet原生及dist-info，设 `runtime_tmpdir="."`；写测试/启动脚本、第三方声明、README及四文档；干净克隆构建、冻结烟测与证据更新；检查git忽略。
+- **任务**：编写 `build_exe.bat`/`compile.bat`；PyInstaller spec收齐 QtMultimedia、imageio_ffmpeg、faster_whisper（含传递 assets/VAD ONNX）、ctranslate2、onnxruntime、hf_xet原生及dist-info，设 `runtime_tmpdir="."`；写测试/启动脚本、第三方声明、README及四文档；干净克隆构建、冻结烟测与证据更新；检查git忽略。
 - **退出标准**：
   - 全新克隆（无venv/build/dist）运行 `compile.bat --no-pause` 退出0并产出 `dist\Recorder.exe`；目标文件不依赖源码目录或系统Python；只复制 exe 到独立目录能启动并完成至少一条真实链路（保存/播放/设置切换/转录任一核心）。
-  - 冻结版隐藏回归：缺VAD ONNX → 已修并用真实推理确认；缺hf_xet元数据 → Xet token/下载正常；Temp不可写 → runtime_tmpdir解决；AppData/保存目录不可写 →回退日志与成功保存。检查归档关键资源存在。
+  - 冻结版隐藏回归：缺库传递的VAD ONNX（历史失败）→ collect_all修复并真实推理确认；当前已关闭 VAD过滤但保留依赖资源。缺hf_xet元数据 → Xet token/下载正常；Temp不可写 → runtime_tmpdir解决；AppData/保存目录不可写 →回退日志与成功保存。检查归档关键资源存在。
   - pytest 78通过、ruff符合规则、compileall通过、`git diff --check`通过；验证记录含已执行命令/结果/边界；提交并推送。
 - **状态**：主单文件构建与冻结烟测已完成；历史 onedir/MSIX/Portable 是辅助链路，**未签名/未安装验证/可能未同步最新代码**，不能列为已验收主交付。当前 exe 未签名。
 
@@ -106,10 +106,10 @@
 | 验收层 | 内容 | 何时执行 | 现状 |
 |---|---|---|---|
 | 单元/服务自动 | 78项 pytest，使用真实 SQLite/FFmpeg子进程、注入采集、假模型契约 | 每次改动至少相关子集；发布前全量 | 通过 |
-| 静态检查 | `ruff check src tests scripts`、`python -m compileall -q src tests`、`git diff --check` | 每次提交前 | 本次文档改动无代码影响，仍需验证格式 |
+| 静态检查 | `ruff check src tests scripts`、`python -m compileall -q src tests`、`git diff --check` | 每次提交前 | 完整转录修复：ruff、compileall通过；提交前检查diff格式 |
 | 主题/UI 回归 | QApplication 下删卡片后切主题、标记弹层自动销毁后引用、剪辑时间控件约束 | UI改动 | 有自动回归 |
 | 源码真实链 | 实际麦克风录/暂停/继续/保存、实际播放、标记、实际模型推理 | 核心服务/UI改动 | 已多次执行 |
-| 冻结 exe | 独立数据目录/仅复制exe到可写目录启动；录音/播放/标记/设置主题/重命名导出/导入剪辑撤销删除/转录 | 打包配置或依赖改动 | 已执行并保留记录；最终粤语exe已复测 |
+| 冻结 exe | 独立数据目录/仅复制exe到可写目录启动；录音/播放/标记/设置主题/重命名导出/导入剪辑撤销删除/转录 | 打包配置或依赖改动 | 已执行并保留记录；含完整转录修复的新exe已对真实4:58录音界面重转，157段/1321字符 |
 | 分发验收 | 另一台干净 Windows 机器 Smoke、可信签名、SmartScreen/无管理员条件、MSIX签名安装 | 对外发布前 | **未完成**；未有公共可信证书 |
 | 长时/效果 | 2小时实时录音稳定性、冻结启动时间、多语言真实人声准确率 | 性能/模型/发布评估 | 2h仅合成波形；实时未测；small英文未单独测 |
 
@@ -129,6 +129,7 @@
 | 粤语模式误传 yue token | 空文本/乱码 | yue请求映射zh+Cantonese prompt；提示词及真实small回归；说明准确率限制 | 已解决约束 |
 | UI线程/对象生命周期 | 切主题/弹层销毁崩溃、长任务卡UI | TaskRunner排队信号、父对象/断开、bound method、RuntimeError守卫、回归测试 | 已修复 |
 | 自动测试过度乐观 | 假模型/注入音频通过但真机失败 | 真实FFmpeg/DB+真WASAPI+真模型/冻结exe多层验证；把未测写清楚 | 持续纪律 |
+| Silero VAD误删真实长录音语音 | 298.22秒只输出29.664秒却标记完成、片段从1秒跳到36/77/192秒 | 显式 `vad_filter=False`，用真实人声模型对照；关闭 `condition_on_previous_text` 避免重复/续写并比继承模式快约9倍；冻结界面重转验证已存结果被替换 | 已修复覆盖漏洞并回归；小模型误字/重复仍属准确率限制 |
 | 依赖/构建漂移 | 未来wheel变更、大小哈希/行为变化 | 范围约束+关键版本实测记录；重建后跑全套与冻结烟测；必要时收窄/锁版本 | 开放（可复现性维护） |
 | GPL FFmpeg/第三方 | 分发合规 | THIRD_PARTY_NOTICES；可替换LGPL vendor ffmpeg；发布审核 | 开放（发布前） |
 
