@@ -32,6 +32,7 @@ analysis = Analysis(
     hiddenimports=hiddenimports + [
         "recorder.app",
         "faster_whisper",
+        "hf_xet",
         "ctranslate2",
         "tokenizers",
         "av",

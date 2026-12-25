@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -39,6 +40,7 @@ from recorder.models import (
     format_size,
 )
 from recorder.services.files import export_recording, human_datetime, make_safe_filename_stem, trash_recording
+from recorder.services.transcribe import incomplete_model_bytes
 from recorder.ui.dialogs import confirm, describe_error, show_error, show_info
 from recorder.ui.theme import ThemeManager
 from recorder.ui.widgets import make_badge
@@ -580,6 +582,14 @@ class TranscriptDialog(QDialog):
         self._transcribing = False
         self._thread: threading.Thread | None = None
         self._cancel_event: threading.Event | None = None
+        self._started_at: float | None = None
+        self._recognition_progress = -1.0
+        self._download_seen = False
+        self._model_was_cached = True
+        self._model_name = ""
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(500)
+        self._progress_timer.timeout.connect(self._poll_model_download)
         self.setWindowTitle("转录文本")
         self.setModal(True)
         self.resize(760, 620)
@@ -719,10 +729,11 @@ class TranscriptDialog(QDialog):
             return
         settings = self.context.settings_service.current
         service = self.context.transcription
-        if not service.is_model_cached(settings.transcription_model) and not confirm(
+        model_cached = bool(service.is_model_cached(settings.transcription_model))
+        if not model_cached and not confirm(
             self,
             "下载本地转录模型？",
-            f"首次使用“{settings.transcription_model}”模型需要联网下载模型权重。"
+            f"首次使用“{settings.transcription_model}”模型需要联网下载模型权重（约数百 MB，实际耗时取决于网络）。"
             "录音音频和转录文本只在本机处理，不会上传。是否继续？",
             confirm_text="下载并开始转录",
             cancel_text="取消",
@@ -730,8 +741,14 @@ class TranscriptDialog(QDialog):
             return
         self._transcribing = True
         self._cancel_event = threading.Event()
+        self._started_at = time.monotonic()
+        self._recognition_progress = -1.0
+        self._download_seen = False
+        self._model_was_cached = model_cached
+        self._model_name = settings.transcription_model
         self.progress_label.setVisible(True)
-        self.progress_label.setText("正在准备本地转录…")
+        self._poll_model_download()
+        self._progress_timer.start()
         self.status_label.setText("正在本机转录，请稍候…")
         self._render()
         self.cancel_button.setEnabled(True)
@@ -770,17 +787,48 @@ class TranscriptDialog(QDialog):
 
     def _on_progress(self, progress: float) -> None:
         if self._transcribing:
+            self._recognition_progress = progress
+            self._progress_timer.stop()
             self.progress_label.setText(f"本地识别进度约 {int(max(0.0, min(1.0, progress)) * 100)}%")
+
+    def _poll_model_download(self) -> None:
+        if not self._transcribing or self._started_at is None or self._recognition_progress >= 0:
+            return
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            self.progress_label.setText("已请求取消本地转录，正在停止…")
+            return
+        elapsed = max(0, int(time.monotonic() - self._started_at))
+        minutes, seconds = divmod(elapsed, 60)
+        waited = f"{minutes}:{seconds:02d}"
+        downloaded = incomplete_model_bytes(self.context.transcription.models_dir)
+        if downloaded > 0:
+            self._download_seen = True
+            self.progress_label.setText(
+                f"正在下载本地转录模型“{self._model_name}”：已下载 {format_size(downloaded)}，"
+                f"已等待 {waited}。首次下载可能需要数分钟，请保持窗口打开。"
+            )
+        elif self._download_seen:
+            self.progress_label.setText("模型已下载，正在加载模型并识别语音…")
+        elif not self._model_was_cached:
+            self.progress_label.setText(
+                f"正在准备本地转录模型“{self._model_name}”… 已等待 {waited}。"
+            )
+        else:
+            self.progress_label.setText(f"正在加载本地模型并识别… 已等待 {waited}。")
 
     def _on_finished(self, _result: object) -> None:
         self._transcribing = False
         self._cancel_event = None
+        self._started_at = None
+        self._progress_timer.stop()
         self._load_recording()
         self._render()
 
     def _on_failed(self, error: object) -> None:
         self._transcribing = False
         self._cancel_event = None
+        self._started_at = None
+        self._progress_timer.stop()
         self._load_recording()
         self._render()
         if isinstance(error, RecorderError) and error.code == "transcription_cancelled":
@@ -805,6 +853,7 @@ class TranscriptDialog(QDialog):
             self.status_label.setText("转录文本已复制到剪贴板")
 
     def closeEvent(self, event: object) -> None:  # noqa: N802
+        self._progress_timer.stop()
         if self._cancel_event is not None:
             self._cancel_event.set()
         super().closeEvent(event)  # type: ignore[arg-type]

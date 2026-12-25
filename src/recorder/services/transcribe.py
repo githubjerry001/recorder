@@ -43,6 +43,18 @@ class TranscriptionResult:
     progress: float
 
 
+def incomplete_model_bytes(models_dir: str | Path) -> int:
+    """Return the total bytes currently downloading inside Hugging Face cache files."""
+
+    root = Path(models_dir)
+    if not root.is_dir():
+        return 0
+    try:
+        return sum(item.stat().st_size for item in root.rglob("*.incomplete") if item.is_file())
+    except OSError:
+        return 0
+
+
 class TranscriptionService:
     """Decode to 16 kHz WAV, run faster-whisper locally, and persist JSON segments and status."""
 
@@ -133,6 +145,8 @@ class TranscriptionService:
                 # samples avoids decoding the file a second time through PyAV, whose keyword
                 # arguments can drift between PyAV releases.
                 audio_samples = read_16k_mono_samples(wav_path)
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RecorderError("已取消转录。", code="transcription_cancelled")
                 raw_segments, info = model.transcribe(
                     audio_samples,
                     language=language,

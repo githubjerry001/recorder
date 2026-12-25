@@ -17,6 +17,7 @@ dependencies = [
   "imageio-ffmpeg>=0.6,<1",
   "faster-whisper>=1.1,<2",
   "ctranslate2>=4.5",
+  "hf-xet>=1.1,<2",
 ]
 
 [project.optional-dependencies]

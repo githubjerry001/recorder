@@ -16,7 +16,7 @@ from recorder.data.database import Database
 from recorder.errors import RecorderError, TranscriptionError
 from recorder.models import TranscriptStatus
 from recorder.services.settings import AppSettings
-from recorder.services.transcribe import TranscriptionService
+from recorder.services.transcribe import TranscriptionService, incomplete_model_bytes
 from tests.helpers import create_finalized_recording
 
 
@@ -65,6 +65,16 @@ def make_service(tmp_path: Path, ffmpeg: FFmpeg) -> tuple[TranscriptionService, 
     settings = AppSettings(transcription_language="zh", transcription_model="tiny")
     service = TranscriptionService(database, ffmpeg, tmp_path / "Cache" / "transcribe", tmp_path / "Models")
     return service, database, recording.id, settings
+
+
+def test_incomplete_model_bytes_reports_partial_downloads(tmp_path: Path) -> None:
+    models = tmp_path / "Models"
+    assert incomplete_model_bytes(models) == 0
+    (models / "blobs").mkdir(parents=True)
+    (models / "blobs" / "model.incomplete").write_bytes(b"a" * 10)
+    (models / "blobs" / "other.incomplete").write_bytes(b"b" * 5)
+    (models / "blobs" / "model.bin").write_bytes(b"c" * 100)
+    assert incomplete_model_bytes(models) == 15
 
 
 def test_transcribe_persists_segments_and_reuses_cache(tmp_path: Path, ffmpeg: FFmpeg, monkeypatch: pytest.MonkeyPatch) -> None:
