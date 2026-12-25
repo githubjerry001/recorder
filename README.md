@@ -136,7 +136,7 @@ scripts/                 启动、测试、资源生成、打包辅助脚本
 
 ### 单文件 exe（build_exe.bat）
 
-在项目根目录双击 `compile.bat`（或 `build_exe.bat`）即可生成**一个可直接运行的单文件 exe**：`dist\Recorder.exe`。脚本会自动创建 `.venv`（若不存在）、检查/安装 `.[build]` 依赖，并调用 `packaging\recorder_onefile.spec` 进行 PyInstaller onefile 打包；也支持 `compile.bat --no-pause` / `build_exe.bat --no-pause` 用于非交互构建，构建日志默认显示在窗口中。
+在项目根目录双击 `compile.bat`（或 `build_exe.bat`）即可生成**一个可直接运行的单文件 exe**：`dist\Recorder.exe`。脚本会自动创建 `.venv`（若不存在）、检查/安装 `.[build]` 依赖，并调用 `packaging\recorder_onefile.spec` 进行 PyInstaller onefile 打包；安装依赖时若 PATH 中存在 `uv` 会优先用 uv（复用缓存、放宽 HTTP 超时），失败自动回退到 pip。也支持 `compile.bat --no-pause` / `build_exe.bat --no-pause` 用于非交互构建，构建日志默认显示在窗口中。依赖只安装实际需要的 PySide6-Essentials 与 PySide6-Addons（QtMultimedia），不再拉取未使用的 WebEngine/PDF。
 
 本轮已实际运行该批处理并成功产出 `dist\Recorder.exe`：**194,726,425 字节**，SHA-256 `38c77d0b34886bebbeab07df0f2c73edc1a9796a2fe3593034c155770f36e461a`。单文件归档内已核对包含 `imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe`、`PySide6\plugins\platforms\qwindows.dll`、QtMultimedia、ctranslate2、tokenizers、av、hf_xet（含 `hf_xet-1.8.2.dist-info` 元数据）、`faster_whisper\assets\silero_vad_v6.onnx` 及 PYZ 中的 `faster_whisper` / 全部 Recorder 模块；目标电脑不需要安装 Python、`.venv` 或系统 FFmpeg。本地转录模型不随 exe 内置，首次转录时按选择下载到应用数据目录。应用数据根目录默认是 `%LOCALAPPDATA%\Recorder`；若当前 Windows 会话拒绝访问该目录，应用会自动回退到可写的数据目录（冻结版为 exe 旁 `RecorderData`，源码版为项目根 `RecorderData`，最后才是临时目录），避免启动时因 AppData 权限失败。
 
