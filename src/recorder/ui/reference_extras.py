@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
 import uuid
+from bisect import bisect_right
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -536,20 +539,35 @@ class _TranscriptRow(QFrame):
     def __init__(self, segment: TranscriptSegment, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.segment = segment
+        self._active = False
         self.setObjectName("listItem")
+        self.setProperty("transcriptActive", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(f"点击跳转到 {format_duration(segment.start_time)}")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 5, 8, 5)
         layout.setSpacing(10)
-        badge = make_badge(format_duration(segment.start_time), "Neutral")
-        badge.setMinimumWidth(65)
-        layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        self.time_badge = make_badge(format_duration(segment.start_time), "Neutral")
+        self.time_badge.setMinimumWidth(65)
+        layout.addWidget(self.time_badge, 0, Qt.AlignmentFlag.AlignTop)
         text = QLabel(segment.text)
         text.setWordWrap(True)
         text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         layout.addWidget(text, 1)
+
+    def set_active(self, active: bool) -> None:
+        """Highlight the passage currently under the playback position."""
+
+        active = bool(active)
+        if self._active == active:
+            return
+        self._active = active
+        self.setProperty("transcriptActive", active)
+        for widget in (self, self.time_badge):
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            widget.update()
 
     def mouseReleaseEvent(self, event: object) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:  # type: ignore[attr-defined]
@@ -588,6 +606,11 @@ class TranscriptDialog(QDialog):
         self._download_seen = False
         self._model_was_cached = True
         self._model_name = ""
+        self._rows: list[_TranscriptRow] = []
+        self._start_times: list[float] = []
+        self._active_row: _TranscriptRow | None = None
+        self._position_ms = 0
+        self._playback = getattr(host, "playback", None)
         self._progress_timer = QTimer(self)
         self._progress_timer.setInterval(500)
         self._progress_timer.timeout.connect(self._poll_model_download)
@@ -652,6 +675,9 @@ class TranscriptDialog(QDialog):
         self.scroll.setWidget(self.content)
         self.stack.addWidget(self.scroll)
         root.addWidget(self.stack, 1)
+        self._scroll_animation = QPropertyAnimation(self.scroll.verticalScrollBar(), b"value", self)
+        self._scroll_animation.setDuration(220)
+        self._scroll_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         footer = QHBoxLayout()
         footer.addStretch(1)
         self.copy_button = QPushButton("复制文本")
@@ -664,8 +690,14 @@ class TranscriptDialog(QDialog):
         self.progressChanged.connect(self._on_progress)
         self.transcriptionFinished.connect(self._on_finished)
         self.transcriptionFailed.connect(self._on_failed)
+        self.finished.connect(self._dialog_closed)
+        if self._playback is not None:
+            self._playback.positionChanged.connect(self._on_playback_position_changed)
+            self._playback.playbackStateChanged.connect(self._on_playback_state_changed)
         self._load_recording()
         self._render()
+        if self._playback is not None:
+            self._on_playback_position_changed(self._playback.position_ms())
 
     def _load_recording(self) -> None:
         current = self.context.database.get_recording(self.recording_id)
@@ -677,6 +709,9 @@ class TranscriptDialog(QDialog):
         self.recording_label.setText(recording.display_name)
         segments = recording.segments
         state = recording.transcript_state
+        self._rows = []
+        self._start_times = []
+        self._active_row = None
         while self.segments_layout.count():
             item = self.segments_layout.takeAt(0)
             widget = item.widget()
@@ -704,11 +739,18 @@ class TranscriptDialog(QDialog):
             self.stack.setCurrentIndex(1)
             for segment in segments:
                 row = _TranscriptRow(segment)
-                row.clicked.connect(self.seekRequested.emit)
+                row.clicked.connect(self._on_row_clicked)
                 self.segments_layout.addWidget(row)
+                self._rows.append(row)
+                self._start_times.append(segment.start_time)
             self.segments_layout.addStretch(1)
+            self._update_active_row(force_scroll=True, animate=False)
+            if self.isVisible():
+                QTimer.singleShot(0, self._resync_active_row)
         else:
             self.stack.setCurrentIndex(0)
+            self._scroll_animation.stop()
+            self.scroll.verticalScrollBar().setValue(0)
             if state == TranscriptStatus.SUCCESS:
                 self.placeholder_title.setText("没有识别到语音")
                 self.placeholder_hint.setText("录音可能是静音或没有可识别的内容，可点击“重新转录”。")
@@ -718,6 +760,70 @@ class TranscriptDialog(QDialog):
             else:
                 self.placeholder_title.setText("还没有转录文本")
                 self.placeholder_hint.setText("点击“开始转录”，在本机将录音转为可点击跳转的文字。")
+
+    def _on_row_clicked(self, seconds: float) -> None:
+        self.seekRequested.emit(seconds)
+        self._position_ms = max(0, int(round(seconds * 1000)))
+        self._update_active_row(force_scroll=True)
+
+    def _on_playback_position_changed(self, milliseconds: int) -> None:
+        self._position_ms = max(0, int(milliseconds))
+        self._update_active_row()
+
+    def _on_playback_state_changed(self, state: object) -> None:
+        if state == QMediaPlayer.PlaybackState.StoppedState:
+            self._position_ms = 0
+            self._update_active_row(force_scroll=True)
+
+    def _resync_active_row(self) -> None:
+        self._update_active_row(force_scroll=True)
+
+    def _update_active_row(self, *, force_scroll: bool = False, animate: bool | None = None) -> None:
+        """Align the highlighted passage and scroll position with audio playback."""
+
+        if not self._rows:
+            return
+        seconds = self._position_ms / 1000.0 + 0.001
+        index = bisect_right(self._start_times, seconds) - 1
+        target = self._rows[index] if index >= 0 else None
+        changed = target is not self._active_row
+        if changed:
+            if self._active_row is not None:
+                self._active_row.set_active(False)
+            if target is not None:
+                target.set_active(True)
+            self._active_row = target
+        if changed or force_scroll:
+            self._scroll_to_row(target, animate=animate)
+
+    def _scroll_target_for(self, row: _TranscriptRow | None) -> int:
+        if row is None:
+            return 0
+        viewport_height = self.scroll.viewport().height()
+        row_height = min(row.height(), viewport_height) if viewport_height > 0 else row.height()
+        # Keep the spoken passage around the upper third of the reading pane,
+        # clamped to the scroll range so the final rows are not cut off.
+        target = row.geometry().top() - int(max(0, viewport_height - row_height) * 0.32)
+        return max(0, min(target, self.scroll.verticalScrollBar().maximum()))
+
+    def _scroll_to_row(self, row: _TranscriptRow | None, *, animate: bool | None = None) -> None:
+        bar = self.scroll.verticalScrollBar()
+        target = self._scroll_target_for(row)
+        self._scroll_animation.stop()
+        if bar.value() == target:
+            return
+        if animate is None:
+            animate = self.isVisible()
+        if not animate or not self.scroll.isVisible():
+            bar.setValue(target)
+            return
+        self._scroll_animation.setStartValue(bar.value())
+        self._scroll_animation.setEndValue(target)
+        self._scroll_animation.start()
+
+    def showEvent(self, event: object) -> None:  # noqa: N802
+        super().showEvent(event)  # type: ignore[arg-type]
+        QTimer.singleShot(0, self._resync_active_row)
 
     def _start_transcription(self) -> None:
         if self._transcribing:
@@ -854,8 +960,20 @@ class TranscriptDialog(QDialog):
             clipboard.setText(text)
             self.status_label.setText("转录文本已复制到剪贴板")
 
-    def closeEvent(self, event: object) -> None:  # noqa: N802
+    def _dialog_closed(self, _result: int = 0) -> None:
         self._progress_timer.stop()
         if self._cancel_event is not None:
             self._cancel_event.set()
+        self._scroll_animation.stop()
+        if self._playback is not None:
+            for signal, slot in (
+                (self._playback.positionChanged, self._on_playback_position_changed),
+                (self._playback.playbackStateChanged, self._on_playback_state_changed),
+            ):
+                with contextlib.suppress(RuntimeError, TypeError):
+                    signal.disconnect(slot)
+            self._playback = None
+
+    def closeEvent(self, event: object) -> None:  # noqa: N802
+        self._dialog_closed()
         super().closeEvent(event)  # type: ignore[arg-type]

@@ -148,6 +148,14 @@ QFrame#listItem:hover {{
     background-color: {c['surface_hover']};
     border-color: {c['subtle_border']};
 }}
+QFrame#listItem[transcriptActive="true"] {{
+    background-color: {c['card_strong']};
+    border-color: {c['accent']};
+}}
+QFrame#listItem[transcriptActive="true"] QLabel#badgeNeutral {{
+    color: {c['on_accent']};
+    background-color: {c['accent']};
+}}
 QFrame#settingsRow {{ background: transparent; border: none; }}
 QFrame#divider {{ background-color: {c['subtle_border']}; max-height: 1px; min-height: 1px; border: none; }}
 QPushButton {{

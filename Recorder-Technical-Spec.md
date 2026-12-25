@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 文档性质 | 当前实现的技术基线（As-Built）；供代码审查、移植、重建和维护使用 |
-| 对应源码 | 版本 1.0.0 · 功能基线 Git `a5169d5`（2026-12-25 粤语功能后状态）+ 完整转录修复 |
+| 对应源码 | 版本 1.0.0 · 功能基线 Git `7969da1`（完整转录修复后）+ 转录播放高亮与滚动跟随 |
 | 平台 | Windows 11 x64；Windows 专用原生接口，不能假定可在 Linux/macOS 直接运行 |
 | 相关文档 | [功能说明书](Recorder-Functional-Spec.md) · [开发计划](Recorder-Plan.md) · [README](README.md) · [第三方声明](THIRD_PARTY_NOTICES.md) |
 
@@ -68,7 +68,7 @@ src/recorder/
   ui/dialogs.py             show_error/info/confirm、TextEntryDialog、TrimDialog
   ui/async_task.py          QThreadPool QRunnable + 排队信号
   ui/widgets.py             通用/旧式波形与主题图标按钮、标签工具
-tests/                      13个测试文件，78项 pytest
+tests/                      14个测试文件，80项 pytest
 scripts/                    run.ps1、test.ps1、build_onedir.ps1 等
 packaging/                  recorder_onefile.spec（主交付）、recorder.spec（onedir）、icon、MSIX/Windows 辅助文件
 docs/screenshots/           README 界面截图
@@ -254,7 +254,9 @@ else: language, prompt = requested, None
 
 ### 12.3 线程、进度与生命周期
 
-`TranscriptDialog` 主线程创建 UI；点击开始前若未缓存模型弹确认说明首次联网下载及大小；后台 `threading.Thread`/worker 调服务并发 Qt 信号回主线程，progress 回调按采样进度 `end/duration` 限制到0..1。主线程 `QTimer` 约500ms刷新：在尚未收到首次推理进度时，读取 `incomplete_model_bytes(models_dir)` 汇总 `*.incomplete` 字节显示 MB或已等待秒；下载完成/无字节阶段（如 Xet）显示加载/“正在接收模型数据”。首次推理进度回调到来后停止该等待计时器，只显示本地识别百分比。`closeEvent`/取消按钮置 cancel event，迟到的 worker 信号不得操作已销毁控件（守卫/断开）。已有成功缓存时，重新转录按钮传 `force=True`；失败/取消/空结果没有成功缓存，重试传 `force=False`，但仍会重新推理。正常打开成功状态默认读缓存，重新打开应用也持久保存文本。临时模型下载文件/推理对象生命周期由 faster-whisper/Hugging Face 管理，不是应用资产。
+`TranscriptDialog` 主线程创建 UI；点击开始前若未缓存模型弹确认说明首次联网下载及大小；后台 `threading.Thread`/worker 调服务并发 Qt 信号回主线程，progress 回调按采样进度 `end/duration` 限制到0..1。主线程 `QTimer` 约500ms刷新：在尚未收到首次推理进度时，读取 `incomplete_model_bytes(models_dir)` 汇总 `*.incomplete` 字节显示 MB或已等待秒；下载完成/无字节阶段（如 Xet）显示加载/“正在接收模型数据”。首次推理进度回调到来后停止该等待计时器，只显示本地识别百分比。`closeEvent`/取消按钮置 cancel event，迟到的 worker 信号不得操作已销毁控件（守卫/断开）。已有成功缓存时，重新转录按钮传 `force=True`；失败/取消/空结果没有成功缓存，重试传 `force=False`，但仍会重新推理。正常打开成功状态默认读缓存，重新打开应用也持久保存文本。临时模型下载文件/推理对象生命周期由 faster-whisper/Hugging Face 管理，不是应用资产。转录播放同步复用主窗持有、实际输出声音的 `PlaybackController`，不是另起播放器：`positionChanged(int)`/`playbackStateChanged(object)` 只驱动转录 UI；推理线程、转录缓存与音频播放互不阻塞。
+
+**转录播放定位与滚动实现（当前基线）**：`_TranscriptRow` 保存 `transcriptActive` 动态属性、`time_badge` 与 `set_active(bool)`（对自身和时间徽标 unpolish/polish/update）；`TranscriptDialog` 维护 `_rows`、`_start_times`、`_active_row`、`_position_ms` 与父播放器引用 `_playback`。`_update_active_row` 用 `bisect_right(_start_times, position_seconds + 0.001) - 1` 取最近已开始段，所以两段间保持上一段，早于首段不高亮；只有目标变化时才转发属性。`_scroll_target_for` 用 `row.geometry().top()`、视口高度、行高与 `max(0, viewport_height-row_height)*0.32` 计算顶部约三分之一处，夹在 `0..bar.maximum()`；`QPropertyAnimation(scrollBar, b"value")` 时长220ms、`OutCubic`，只在目标变化或显式重同步/显示时滚动，已到达则不动。点击行先发 `seekRequested(seconds)` 并立即同步高亮；播放器发出实际毫秒位置后跟随推进。播放器进入 `StoppedState`（到末尾、主窗停止/重启等）时位置重置为0、回到首段并滚动回顶；向前跳转时滚动条反向跟随。视口尺寸变化或重新布局后在事件循环下一轮重算，用户在播放中手动滚动不会每帧被拉回，到下一次换段才重新跟随。`showEvent` 再同步；`finished` 与 `closeEvent` 都调用 `_dialog_closed()` 停止进度计时器、动画及必要取消，并在 `contextlib.suppress(RuntimeError, TypeError)` 内断开父播放器两路信号，防止对话框被主窗销毁后仍接收位置。主题新增 `QFrame#listItem[transcriptActive="true"]` 背景/边框及对应时间徽标前景/背景，使用既有语义色，暗/亮模式共用。确定性回归见 `tests/test_transcript_playback_sync.py`（36 段离屏 pytest-qt：初始高亮、前向、反向、点击、停止归零、关闭后信号不再驱动）。
 
 ## 13. 界面实现规范
 
@@ -281,7 +283,7 @@ else: language, prompt = requested, None
 - **ReferenceSettingsView**：懒创建（首次 `show_settings()`）；`ExpanderCard` + `SettingHeaderButton` 自绘展开头；ChoiceGroup/RadioRow 复选。格式/质量/主题变化→SettingsService.update→theme.apply_mode/宿主通知。三卡片及 About/许可/隐私/反馈为本地行为，不在此页放高级项。`PROJECT_ROOT = Path(__file__).resolve().parents[3]`；“许可”尝试打开其下 `README.md`，“第三方”尝试打开 `THIRD_PARTY_NOTICES.md`，缺失则 `show_info` 标题“文件不可用”、正文“未找到文档：<路径>”。单文件冻结态下 `__file__` 位于临时解压的 `_MEI.../recorder/ui/`，`parents[3]` 是临时目录的父级（通常是启动目录的父级），而打包 datas 不含这两份文档；只复制单文件 exe 时许可/第三方按钮通常不可用，详见 14.2。
 - **AdvancedSettingsDialog**：从 context 设置读初值；路径行、保存位置更改/打开；设备下拉系统默认+设备名；降噪复选框；语言/模型下拉；音量滑块。每个控件信号直接 `_update` 持久化（音量除外）；模型标签带约75/145/460 MB大小。目录选择新路径要应用可写校验；`ensure_save_directory` 回退由服务处理。模态最小宽620；关闭后发 changed 让主窗重扫/刷新。
 - **LibraryToolsDialog**：刷新时调 `Database.list_recordings(search=...,sort=...,transcript_status=...)`；结果行含复选框和元信息；排序UI映射 created_desc/name_asc/duration_desc（服务支持更多排序不意味着UI全暴露）；状态筛选all/0/1/2；全选只作用当前结果；批量导出 M4A 在 GUI 线程同步循环写入所选目标目录、按唯一名命名、仅设等待光标并汇总错误；批量删除二次确认后同样同步逐项 trash。模态默认860×650、最小720×520。
-- **TranscriptDialog**：模态默认760×620、最小640×500；`_load_recording`/`_render` 展示缓存或空态；workers/progress timer/cancel 如第12节；`_TranscriptRow` 点击发 `seekRequested(seconds)` → 主窗定位并播放；复制按钮拼接纯文本换行；重转录覆盖成功缓存；关闭时取消。所有后台信号通过 Qt 队列回 UI。
+- **TranscriptDialog**：模态默认760×620、最小640×500；`_load_recording`/`_render` 展示缓存或空态；workers/progress timer/cancel 如第12节；`_TranscriptRow` 点击发 `seekRequested(seconds)` → 主窗定位并播放，播放位置由父播放器实时回推当前段高亮与滚动条（算法、220ms 动画、反向/归零和关闭解绑见 12.3）；复制按钮拼接纯文本换行；重转录覆盖成功缓存；关闭时取消。所有后台/播放器信号通过 Qt 队列回 UI。
 - **TrimDialog**：从录音取时长和波形，开始/结束 QSlider+DoubleSpinBox 双向同步；`values()`给起止，强制开始<结束及至少0.05s，结束上限为真实时长；预览选区；确认后主窗异步调用 ClipService.trim，成功/失败/撤销提示。`TextEntryDialog`支持传入validator实时显示错误、禁用确认，value() trim；重命名validator用文件规则，标记无validator允许空备注。
 - 主窗右键菜单顺序：重命名录音→在文件夹中显示→分隔→导出为M4A/WAV→分享→转录文本→剪辑→撤销剪辑（enabled=can_undo）→分隔→搜索、排序与批量操作→高级设置→分隔→删除。更多菜单：重命名、在文件夹中显示、删除、分隔、设置。分享：选中为库项且有路径时调用 `windows_integration.share_file`，当前恒抛 `RecorderError(code="share_unavailable")`，UI调用 `QApplication.clipboard().setText(path)` 并提示已改为复制路径；不声称已接WinRT。任何重命名/删除后刷新选中项，缺失项报错不清缓存。
 
@@ -300,7 +302,7 @@ else: language, prompt = requested, None
 
 ### 14.2 实测产物与边界
 
-当前源码最终单文件在本机构建：`dist\Recorder.exe` **194,726,728 字节**，SHA-256 `34D6D143C641486B7DCB5360C0FFCBB4B67DE2B791CE20E937992705BBFF660C`。已用全新隔离数据目录验证冻结 exe 的界面、真实录音/播放/设置/主题/导出/剪辑撤销/导入删除，以及 small 模型粤语输入实际3段：“請問地鐵站喺邊度呀?”、“行過前面兩個街口就見到啦。”、“多謝你幫手。”（见[验证记录](VALIDATION.md)）。最新完整转录修复又在冻结 exe 的「转录文本」窗口对真实 298.22 秒录音点击「重新转录」实测：进度约 9%→91%，约 61 秒完成后日志 157 段，SQLite 中为 157 个递增分段、1321 字符、首段 0.00 秒/末段 296.16 秒（覆盖 99.3%），相比旧实现 15 段/175 字符仅覆盖约 10%。不同机器/依赖补丁版本/构建环境可能生成不同字节数与哈希，这组数值是交付快照非稳定复现值；验收看能力不盯哈希。**未代码签名**：移动/下载到其他电脑可触发 SmartScreen/MOTW；正确发布路径是可信代码签名/商店分发，不是要求用户关闭安全检查。此前本机实验性关闭开关不在源码、不随产物、不应作为重建步骤。
+当前源码最终单文件在本机构建：`dist\Recorder.exe` **194,729,646 字节**，SHA-256 `49D2D2E667CF5CD559441546E178735AAA91D1C1D7C512180816CDBBC888E3D5`（含转录播放同步）。已用全新隔离数据目录验证冻结 exe 的界面、真实录音/播放/设置/主题/导出/剪辑撤销/导入删除，以及 small 模型粤语输入实际3段：“請問地鐵站喺邊度呀?”、“行過前面兩個街口就見到啦。”、“多謝你幫手。”（见[验证记录](VALIDATION.md)）。完整转录修复在冻结 exe 的「转录文本」窗口对真实 298.22 秒录音点击「重新转录」实测：进度约 9%→91%，约 61 秒完成后日志 157 段，SQLite 中为 157 个递增分段、1321 字符、首段 0.00 秒/末段 296.16 秒（覆盖 99.3%），相比旧实现 15 段/175 字符仅覆盖约 10%。本次重建后又在冻结 exe 的同一 157 段窗口点击早期分段，实测真实播放时滚动条从顶部逐段移动到约209像素，红色当前段高亮推进到约31秒的段落；关闭弹窗与主窗正常。不同机器/依赖补丁版本/构建环境可能生成不同字节数与哈希，这组数值是交付快照非稳定复现值；验收看能力不盯哈希。**未代码签名**：移动/下载到其他电脑可触发 SmartScreen/MOTW；正确发布路径是可信代码签名/商店分发，不是要求用户关闭安全检查。此前本机实验性关闭开关不在源码、不随产物、不应作为重建步骤。
 - `packaging/windows/` 与 `scripts/build_onedir.ps1` 是历史附加链路：onedir可生成约485MB目录版；MSIX曾用MakeAppx产出约200.8MB未签名包，签名/安装验收未完成，且不应假定其含最新粤语修复；主构建脚本不重建它们。`dist\Recorder-Portable`曾为嵌入式Python签名启动器+依赖数据目录的免SmartScreen实验替代，不是单文件，不一定同步最新代码，只保留作备选说明，不能代替当前主交付验收。
 - **单文件未内嵌仓库说明文档**：`README.md` 与 `THIRD_PARTY_NOTICES.md` 不在 onefile datas；设置页的许可/第三方按钮按 13.3 从解压运行环境的 `parents[3]` 寻址，因此只复制 exe 到另一台机器时这两个按钮通常提示“未找到文档”。这不影响录音/转录/导出核心功能；需要可点击许可/条款时随发布包另附对应文档，或后续把文件加入 datas 并在冻结态改用 `sys._MEIPASS` 定位（完整转录修复未改打包脚本或归档资源布局）。
 - 未启用UPX；归档大小主要来自Qt/PySide/faster-whisper/CTranslate2/NumPy/FFmpeg等。`hf_xet`原生模块与metadata、faster-whisper VAD资产、imageio ffmpeg是打包依赖完整性检查点；当前推理已关闭 VAD 硬过滤，但 `collect_all("faster_whisper")` 仍会带入其 assets 目录的 ONNX（库代码仍可能导入/初始化相关模块，保留可避免冻结缺资源）。缺 hf_xet 元数据、传递资源或 FFmpeg 分别可导致下载退HTTP慢、库兼容/缺资源异常或编码探测失败。
@@ -308,8 +310,8 @@ else: language, prompt = requested, None
 
 ## 15. 质量保证与追踪
 
-- **自动测试**：13个文件78项（`pytest`快速CPU/FFmpeg真实子进程/临时SQLite；真实麦克风用状态机注入；Qt测试offscreen或pytest-qt）：`test_capture`、`test_ffmpeg`、`test_waveform`、`test_database`、`test_settings`、`test_paths`、`test_files`、`test_editing`、`test_recovery`、`test_transcribe`、`test_ui_regressions`、`test_trim_dialog`、`test_packaging_manifest`。`scripts/test.ps1`设PYTHONPATH=src并用venv跑 pytest与ruff；也手动 `python -m compileall -q src tests`。测试替身/假模型只验证调用契约，不能作为模型效果证据。
-- **实机证据**：完整环境与逐项结果见[VALIDATION.md](VALIDATION.md)，包括UI对照原Windows Recorder截图、内置/蓝牙真实WASAPI采集、M4A/MP3/WMA/FLAC/WAV编码、导出/导入/剪辑/撤销、small模型真实中文/粤语（合成TTS与人声样本边界）、模型下载HTTP/Xet与历史VAD资源冻结修复。最新完整转录修复的真实证据：298.22 秒人声录音的旧输出 15 段/175 字符（VAD 移除 268.556 秒）；修复后的纯模型对照与冻结 exe 界面重新转录均为 157 段/1321 字符、首末覆盖 0.00–296.16 秒，仅 4 处间隔超过 3 秒，界面等待约 61 秒。准确性限制没有被这条覆盖证据消除。历史段里旧测试数(69/72/73/74/76)与旧exe大小哈希属于当时里程碑，不是当前基线。
+- **自动测试**：14个文件80项（`pytest`快速CPU/FFmpeg真实子进程/临时SQLite；真实麦克风用状态机注入；Qt测试offscreen或pytest-qt）：`test_capture`、`test_ffmpeg`、`test_waveform`、`test_database`、`test_settings`、`test_paths`、`test_files`、`test_editing`、`test_recovery`、`test_transcribe`、`test_transcript_playback_sync`、`test_ui_regressions`、`test_trim_dialog`、`test_packaging_manifest`。`scripts/test.ps1`设PYTHONPATH=src并用venv跑 pytest与ruff；也手动 `python -m compileall -q src tests`。测试替身/假模型只验证调用契约，不能作为模型效果证据。新增两项 pytest-qt 回归使用真实 `TranscriptDialog` 与父窗信号替身，覆盖高亮、滚动、点击、反向、重播归零与关闭后解绑。
+- **实机证据**：完整环境与逐项结果见[VALIDATION.md](VALIDATION.md)，包括UI对照原Windows Recorder截图、内置/蓝牙真实WASAPI采集、M4A/MP3/WMA/FLAC/WAV编码、导出/导入/剪辑/撤销、small模型真实中文/粤语（合成TTS与人声样本边界）、模型下载HTTP/Xet与历史VAD资源冻结修复。完整转录修复的真实证据：298.22 秒人声录音的旧输出 15 段/175 字符（VAD 移除 268.556 秒）；修复后的纯模型对照与冻结 exe 界面重新转录均为 157 段/1321 字符、首末覆盖 0.00–296.16 秒，仅 4 处间隔超过 3 秒，界面等待约 61 秒。准确性限制没有被这条覆盖证据消除。转录播放同步的真实证据：同一 157 段结果在源码版和重建冻结 exe 中点击早期段落后实际播放，UIA 读取垂直滚动条值持续变化（源码每秒采样 5/34/39/73/73/107/107/141/175/209；冻结版 5/5/39/39/73/107/107/141/141/209），截屏确认约31秒的当前段显示红色边框/红底时间徽标，之前高亮的00:00:00段消失于滚动区域；未将用户真实录音或转录正文提交仓库。历史段里旧测试数(69/72/73/74/76/78)与旧exe大小哈希属于当时里程碑，不是当前基线。
 - **合成2h音频**：720,000峰生成约6.1s、追踪峰值内存约12.11MB、512列约3.48ms/次；首次载入约4.62s（含提取入库），已缓存恢复约1.96s、工作集约172.9MB。是波形/内存证据，不等价实时2h录制稳定验证。
 - **已知技术限制**：CPU int8 only；分享接口无WinRT实现；无完整i18n层（中文UI为主，个别英文语言名/格式名）；冷启动源码实测约1.8–2.0s未达早期<1.5s；2h实时采集中断/磁盘持续增长未实测；small英文未单独验证；原生Windows依赖使Linux/macOS不可直接跑；未签名分发限制；单文件不内嵌许可/第三方文档；剪辑撤销的跨文件系统/数据库更新不是严格原子两阶段操作，失败窗口见第10节。转录已取消会漏掉大段语音的 VAD 硬过滤并禁用跨窗口条件继承，实测覆盖显著改善，但小模型仍可能误认同音字、专名、人名和重复短句，不能把“覆盖到尾部”宣传为逐字准确。
 
