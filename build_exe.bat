@@ -41,9 +41,7 @@ echo [2/3] Checking build dependencies...
 if not errorlevel 1 goto :deps_ready
 
 echo       Installing project dependencies and PyInstaller...
-"%PY%" -m pip install --upgrade pip
-if errorlevel 1 goto :fail
-"%PY%" -m pip install -e ".[build]"
+"%PY%" -m pip install --disable-pip-version-check -e ".[build]"
 if errorlevel 1 (
     echo.
     echo ERROR: Dependency installation failed. Check the network connection and retry.
