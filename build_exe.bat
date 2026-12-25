@@ -83,7 +83,7 @@ echo  Size: %EXE_SIZE% bytes
 echo  Double-click Recorder.exe to run. No .venv or Python is needed on the target PC.
 echo  The local transcription model is downloaded on first use if it is not cached.
 echo  NOTE: This single exe is unsigned; SmartScreen may warn on first launch.
-echo  For a direct-launch, no-warning portable app use dist\Recorder-Portable\Recorder.exe.
+echo  For attribution and limitations, see README.md and THIRD_PARTY_NOTICES.md in the source repository.
 echo ============================================================
 if not defined NO_PAUSE pause
 exit /b 0
