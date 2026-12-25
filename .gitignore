@@ -1,0 +1,60 @@
+# Python environments and caches
+.venv/
+venv/
+env/
+.uv-cache/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+pytest-of-*/
+.mypy_cache/
+.ruff_cache/
+
+# Test and coverage output
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Build output and frozen installers
+build/
+dist/
+*.egg
+*.whl
+*.exe
+*.msi
+*.msix
+*.msixbundle
+*.appx
+*.appxbundle
+
+# PyInstaller onefile extraction folders and local application data
+_MEI*/
+RecorderData/
+*.db
+*.db-shm
+*.db-wal
+
+# Local logs, build secrets and signing material
+*.log
+.env
+.env.*
+*.pfx
+*.p12
+*.pvk
+*.cer
+*.key
+*.pem
+
+# Local agent and machine-specific working files
+.artifacts/
+
+# Editor and OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

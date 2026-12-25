@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "win11-recorder"
+version = "1.0.0"
+description = "A local-first Windows 11 Recorder desktop application built with Python and PySide6."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "PySide6>=6.8,<7",
+  "sounddevice>=0.5,<1",
+  "numpy>=2,<3",
+  "send2trash>=1.8,<2",
+  "platformdirs>=4.3,<5",
+  "imageio-ffmpeg>=0.6,<1",
+  "faster-whisper>=1.1,<2",
+  "ctranslate2>=4.5",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8,<10",
+  "pytest-qt>=4.4,<5",
+  "ruff>=0.8",
+  "mypy>=1.13",
+]
+build = ["pyinstaller>=6.11"]
+
+[project.scripts]
+recorder = "recorder.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+qt_api = "pyside6"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+packages = ["recorder"]
+strict_optional = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+exclude = ["src/recorder/ui/"]
