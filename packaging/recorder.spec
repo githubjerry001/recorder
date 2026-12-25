@@ -12,9 +12,9 @@ datas = []
 binaries = []
 hiddenimports = []
 
-# imageio-ffmpeg stores its executable as package data; collect it explicitly so the frozen app
-# has the same development fallback as source launches.
-for package in ("imageio_ffmpeg",):
+# imageio-ffmpeg stores its executable and faster-whisper stores its Silero VAD ONNX
+# asset as package data; collect both explicitly so the frozen app matches source runs.
+for package in ("imageio_ffmpeg", "faster_whisper"):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas
     binaries += package_binaries

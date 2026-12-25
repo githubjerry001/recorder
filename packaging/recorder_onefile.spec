@@ -12,9 +12,9 @@ datas = []
 binaries = []
 hiddenimports = []
 
-# imageio-ffmpeg ships ffmpeg as package data. Collect it so the single exe can encode,
-# decode, trim, export and prepare transcription audio without an external FFmpeg install.
-for package in ("imageio_ffmpeg",):
+# imageio-ffmpeg ships ffmpeg as package data; faster-whisper needs its bundled Silero
+# VAD ONNX asset when vad_filter=True. Collect package data for both.
+for package in ("imageio_ffmpeg", "faster_whisper"):
     package_datas, package_binaries, package_hidden = collect_all(package)
     datas += package_datas
     binaries += package_binaries
