@@ -107,3 +107,17 @@ def test_ensure_save_directory_creates_directory(tmp_path: Path) -> None:
     service.update(save_directory=str(target))
     assert service.ensure_save_directory() == target
     assert target.is_dir()
+
+
+def test_ensure_save_directory_falls_back_to_app_data_recordings(tmp_path: Path) -> None:
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+    path = tmp_path / "settings.json"
+    service = SettingsService(path)
+    service.update(save_directory=str(blocked))
+
+    fallback = tmp_path / "Recordings"
+    assert service.ensure_save_directory() == fallback
+    assert fallback.is_dir()
+    assert service.current.save_directory == str(fallback)
+    assert SettingsService(path).current.save_directory == str(fallback)

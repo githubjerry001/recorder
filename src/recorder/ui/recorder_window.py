@@ -494,12 +494,15 @@ class RecorderWindow(QMainWindow):
 
     # --------------------------------------------------------------- startup work
 
-    def _post_start(self) -> None:
+    def _ensure_save_directory(self) -> Path:
         try:
-            save_directory = self.context.settings_service.ensure_save_directory()
+            return self.context.settings_service.ensure_save_directory()
         except OSError as error:
-            LOGGER.warning("startup_save_directory_failed error=%s", type(error).__name__)
-            save_directory = Path(self.context.settings_service.current.save_directory)
+            LOGGER.warning("save_directory_unavailable error=%s", type(error).__name__)
+            return Path(self.context.settings_service.current.save_directory)
+
+    def _post_start(self) -> None:
+        save_directory = self._ensure_save_directory()
         database = self.context.database
         ffmpeg = self.context.ffmpeg
         self.tasks.submit(
@@ -552,7 +555,7 @@ class RecorderWindow(QMainWindow):
     def _recover_orphans(self, orphans: list[OrphanSession]) -> None:
         database = self.context.database
         ffmpeg = self.context.ffmpeg
-        save_directory = Path(self.context.settings_service.current.save_directory)
+        save_directory = self._ensure_save_directory()
         self.setCursor(Qt.CursorShape.WaitCursor)
 
         def work() -> tuple[list[Recording], list[str]]:
@@ -1238,7 +1241,7 @@ class RecorderWindow(QMainWindow):
         self._start_save(pending)
 
     def _start_save(self, pending: _PendingSave) -> None:
-        save_directory = Path(self.context.settings_service.current.save_directory)
+        save_directory = self._ensure_save_directory()
         database = self.context.database
         ffmpeg = self.context.ffmpeg
 

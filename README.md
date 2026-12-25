@@ -84,7 +84,7 @@ $env:PYTHONPATH = (Join-Path $PWD "src")
 .\.venv\Scripts\ruff.exe check src tests scripts
 ```
 
-当前自动化测试共 69 项，覆盖 SQLite 数据层、设置校验、WAV/FFmpeg 编码/导出/剪辑、五种录音格式、波形提取与聚合、文件命名/重命名/回收站/导入、崩溃恢复、剪辑备份撤销、本地转录缓存/状态/失败/取消、标记弹层失效引用回归、剪辑对话框时间范围回归、AppxManifest 清单结构与 MSIX 资源回归，以及采集状态机和无死锁回归测试。测试中不连接真实麦克风；真实麦克风流由界面验证覆盖。
+当前自动化测试共 72 项，覆盖 SQLite 数据层、设置校验、WAV/FFmpeg 编码/导出/剪辑、五种录音格式、波形提取与聚合、文件命名/重命名/回收站/导入、崩溃恢复、剪辑备份撤销、本地转录缓存/状态/失败/取消、标记弹层失效引用回归、剪辑对话框时间范围回归、AppxManifest 清单结构与 MSIX 资源回归，以及采集状态机和无死锁回归测试。测试中不连接真实麦克风；真实麦克风流由界面验证覆盖。
 
 已完成的实际运行验证（2026-12-25，Windows 11 Build 26300）：
 
@@ -100,7 +100,7 @@ $env:PYTHONPATH = (Join-Path $PWD "src")
 - 设置页「应用主题」从浅色切到深色后，`theme.dark=True`、运行模式为 `dark`、`settings.json` 的 theme 持久化为 `dark`；通过实际窗口截图确认暗色 Mica 背景下侧栏、标题、波形、计时和底栏对比正常。
 - 播放画布鼠标交互：在 5.94 秒录音上点击波形 `x=1000` 后计时变为 `00:00:03.13`、黑色播放头与该处对齐；从 `x=1000` 拖动到 `x=600` 后计时变为 `00:00:00.92`，播放头随拖动实时定位，两个标记仍显示在对应时间位置。
 - 本机启动与内存基准（Python 源码启动，数据目录含 1 条 5.94 秒录音）：首次窗口可见 3.21 秒，随后两次均为 2.06 秒；启动约 2 秒后总工作集约 173–174 MB（其中界面进程约 169 MB，首次 Private Memory 约 325 MB）。窗口可见后波形与状态仍会异步加载，完整就绪时间略晚；该结果未达到功能规格中 `<1.5s` 的冷启动目标。冻结 exe、2 小时长录音与低内存播放基准尚未测量。
-- 启动路径优化与复测：设置页改为首次点开「设置」时才构建；`sounddevice`/PortAudio 改为首次设备操作时再导入，麦克风枚举延后到首帧之后约 300 ms（此前短暂显示「正在查找麦克风…」，随后替换为真实设备名，已实测显示 `麦克风阵列 (Surface High Definition Audio)`）。同一进程内分段计时显示，从解释器开始执行到主窗口 `show` 完成由 1.73 秒降至 1.42 秒；外部测得的最终版本窗口可见时间两次为 1.80 秒和 2.04 秒（测量存在运行间噪声），仍高于 `<1.5s` 目标。启动约 2 秒后工作集约 173 MB，较优化前基本持平；69 项测试和主题切换回归均通过。
+- 启动路径优化与复测：设置页改为首次点开「设置」时才构建；`sounddevice`/PortAudio 改为首次设备操作时再导入，麦克风枚举延后到首帧之后约 300 ms（此前短暂显示「正在查找麦克风…」，随后替换为真实设备名，已实测显示 `麦克风阵列 (Surface High Definition Audio)`）。同一进程内分段计时显示，从解释器开始执行到主窗口 `show` 完成由 1.73 秒降至 1.42 秒；外部测得的最终版本窗口可见时间两次为 1.80 秒和 2.04 秒（测量存在运行间噪声），仍高于 `<1.5s` 目标。启动约 2 秒后工作集约 173 MB，较优化前基本持平；自动化测试和主题切换回归均通过。
 - 长音频实测（FFmpeg 合成的 2 小时 AAC，29.36 MB，7200.0 秒）：`compute_waveform` 生成 **720,000** 个 float32 峰值，耗时 6.1 秒，Python 追踪峰值内存 12.11 MB；对全时长聚合为 512 列约 3.48 ms/次（100 次 0.348 秒）。在全新数据目录中由界面首次扫描入库并进入「播放就绪...」耗时 4.62 秒；已保存波形后再次打开并恢复完整播放状态为 1.96 秒，工作集 172.9 MB（未随 2 小时时长显著增长）。这不是 2 小时实时麦克风录制测试，录音持续写入/磁盘增长与长时间事件循环稳定仍需真实 2 小时录制验证。
 - 标记弹层：使用最终录音数据打开带两个标记的弹层，验证时间按钮与备注显示；点击 `00:00:02` 后主窗口播放位置为 2.0 秒。回归中发现弹层自动销毁后残留 Python 引用会抛 `RuntimeError`，已修复并加入自动化回归测试。
 
@@ -138,9 +138,11 @@ scripts/                 启动、测试、资源生成、打包辅助脚本
 
 在项目根目录双击 `build_exe.bat` 即可生成**一个可直接运行的单文件 exe**：`dist\Recorder.exe`。脚本会自动创建 `.venv`（若不存在）、检查/安装 `.[build]` 依赖，并调用 `packaging\recorder_onefile.spec` 进行 PyInstaller onefile 打包；也支持 `build_exe.bat --no-pause` 用于非交互构建，构建日志默认显示在窗口中。
 
-本轮已实际运行该批处理并成功产出 `dist\Recorder.exe`：**193,562,592 字节**，SHA-256 `47e8393716462be18b03b714708391c19d97ea1a953e34e53d6830ddb0553e09`。单文件归档内已核对包含 `imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe`、`PySide6\plugins\platforms\qwindows.dll`、QtMultimedia、ctranslate2、tokenizers、av 及 PYZ 中的 `faster_whisper` / 全部 Recorder 模块；目标电脑不需要安装 Python、`.venv` 或系统 FFmpeg。本地转录模型不随 exe 内置，首次转录时按选择下载到应用数据目录。录音和设置默认保存在 `%LOCALAPPDATA%\Recorder`；若当前 Windows 会话拒绝访问该目录，应用会自动回退到可写的数据目录（冻结版为 exe 旁 `RecorderData`，源码版为项目根 `RecorderData`，最后才是临时目录），避免启动时因 AppData 权限失败。
+本轮已实际运行该批处理并成功产出 `dist\Recorder.exe`：**193,561,205 字节**，SHA-256 `7c101914c615d18e746f8b6216f35cf66a4e95b1f476761131e9e4bcca2525a1`。单文件归档内已核对包含 `imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe`、`PySide6\plugins\platforms\qwindows.dll`、QtMultimedia、ctranslate2、tokenizers、av 及 PYZ 中的 `faster_whisper` / 全部 Recorder 模块；目标电脑不需要安装 Python、`.venv` 或系统 FFmpeg。本地转录模型不随 exe 内置，首次转录时按选择下载到应用数据目录。应用数据根目录默认是 `%LOCALAPPDATA%\Recorder`；若当前 Windows 会话拒绝访问该目录，应用会自动回退到可写的数据目录（冻结版为 exe 旁 `RecorderData`，源码版为项目根 `RecorderData`，最后才是临时目录），避免启动时因 AppData 权限失败。
 
 **单文件临时目录修复与实测**：受限会话的 AppData Temp 不可写时，PyInstaller bootloader 曾弹框 `Could not create temporary directory!`。`packaging\recorder_onefile.spec` 现已设置 `runtime_tmpdir="."`，让单文件在启动时的当前目录创建 `_MEI...` 并在退出时清理（不再依赖不可写的 `%TEMP%`）。修复后在不覆盖 TEMP、不经过 `Start-Process` 的情况下，从 `dist` 直接启动同一个 exe，成功看到 bootloader 与 Recorder 子进程、`dist\_MEI...` 解压目录、RecorderData 日志和“录音机”主窗口（识别到麦克风）。随后**只复制 Recorder.exe** 到另一个不含其他文件的目录再次启动，窗口、麦克风、日志与解压同样正常，证明它不依赖项目目录或 `.venv`。
+
+**保存目录回退（2026-12-25 修复）**：默认保存目录 `OneDrive\Documents\Recordings` 可能因 OneDrive/ACL/受限会话而不可写，FFmpeg 会报 `Permission denied`。`SettingsService.ensure_save_directory()` 现在会实际创建并写探针校验；配置目录不可写时自动回退到设置文件所在应用数据根目录的 `Recordings` 并持久化该路径，启动、开始保存和恢复孤儿录音前都会调用它。已用重建后的 exe 实测：启动时日志记录 `save_directory_fallback`，录制 3.71 秒后成功生成 `.m4a`（缓存随后清理），界面显示录音正常，无 Permission denied。现有 72 项测试全部通过，其中新增了不可写保存路径自动回退并持久化的回归测试。
 
 该 exe 尚未代码签名。本机经用户明确授权，通过 UAC 提权关闭了“检查应用和文件”（`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SmartScreenEnabled=Off`、`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppHost\EnableWebContentEvaluation=0`、策略 `EnableSmartScreen=0`），Windows 安全中心显示该开关为关闭，随后直接启动成功。关闭前该检查会拦截这个 exe。复制到**其他电脑**后若该电脑的 SmartScreen 仍开启，请先签名或按同样方式关闭该电脑的应用检查；本机当前已关闭，可在 Windows 安全中心重新开启。
 

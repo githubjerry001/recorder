@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from recorder.paths import default_recordings_dir
+from recorder.paths import _is_writable_directory, default_recordings_dir
 
 LOGGER = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class SettingsService:
     """Load, validate and atomically save settings under one JSON file."""
 
     def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
+        self.path = Path(path).resolve()
         self._settings = self._load()
 
     @property
@@ -122,8 +122,33 @@ class SettingsService:
         return self.save(replace(self._settings, **changes))
 
     def ensure_save_directory(self) -> Path:
-        """Create and return the configured save directory."""
+        """Return a writable save directory, falling back below the app data root.
+
+        The Windows Documents folder may be protected by OneDrive, Controlled Folder
+        Access or restrictive inherited permissions. A recording must not be lost just
+        because that location cannot be written, so use the application-owned
+        ``Recordings`` directory when the configured path is not writeable.
+        """
 
         directory = Path(self._settings.save_directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory
+        problem: OSError | None = None
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            problem = error
+        else:
+            if _is_writable_directory(directory):
+                return directory
+            problem = PermissionError(f"Save directory is not writeable: {directory}")
+
+        fallback = self.path.parent / "Recordings"
+        if fallback != directory and _is_writable_directory(fallback):
+            LOGGER.warning(
+                "save_directory_fallback configured=%s fallback=%s error=%s",
+                directory,
+                fallback,
+                type(problem).__name__,
+            )
+            self.update(save_directory=str(fallback))
+            return fallback
+        raise problem
