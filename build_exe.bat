@@ -41,6 +41,14 @@ echo [2/3] Checking build dependencies...
 if not errorlevel 1 goto :deps_ready
 
 echo       Installing project dependencies and PyInstaller...
+where uv >nul 2>nul
+if errorlevel 1 goto :install_with_pip
+echo       Trying uv (fast; reuses its local cache when available)...
+uv pip install --python "%PY%" -e ".[build]"
+if not errorlevel 1 goto :deps_ready
+echo       uv install failed; falling back to pip...
+
+:install_with_pip
 "%PY%" -m pip install --disable-pip-version-check -e ".[build]"
 if errorlevel 1 (
     echo.
