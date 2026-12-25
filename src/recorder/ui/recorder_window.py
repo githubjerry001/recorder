@@ -20,7 +20,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QShortcut,
 )
-from PySide6.QtMultimedia import QMediaPlayer
+from PySide6.QtMultimedia import QMediaDevices, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -154,6 +154,11 @@ class RecorderWindow(QMainWindow):
         self._disk_timer = QTimer(self)
         self._disk_timer.setInterval(5000)
         self._disk_timer.timeout.connect(self._check_disk_space)
+        self._device_poll_timer = QTimer(self)
+        self._device_poll_timer.setInterval(5000)
+        self._device_poll_timer.timeout.connect(self._poll_input_devices)
+        self._media_devices = QMediaDevices(self)
+        self._media_devices.audioInputsChanged.connect(self._on_audio_inputs_changed)
         self.setObjectName("mainWindow")
         self.setWindowTitle("录音机")
         self.setWindowIcon(make_app_icon())
@@ -460,6 +465,7 @@ class RecorderWindow(QMainWindow):
             # Enumerating WASAPI endpoints imports PortAudio and may take a few hundred ms.
             # Let the first frame paint with its complete layout and resolve the device shortly after.
             QTimer.singleShot(300, self._refresh_mic_button)
+            self._device_poll_timer.start()
         if not self._startup_done:
             self._startup_done = True
             QTimer.singleShot(240, self._post_start)
@@ -1033,9 +1039,9 @@ class RecorderWindow(QMainWindow):
 
     # -------------------------------------------------------------- recording
 
-    def _refresh_mic_button(self) -> None:
+    def _refresh_mic_button(self, *, rescan: bool = False) -> None:
         try:
-            self._devices = list_input_devices()
+            self._devices = list_input_devices(rescan=rescan)
         except Exception:
             self._devices = []
         preferred = select_input_device(self._devices, self.context.settings_service.current.default_input_device)
@@ -1043,10 +1049,18 @@ class RecorderWindow(QMainWindow):
         self.mic_button.set_text(name)
         self._preferred_device = preferred
 
+    def _poll_input_devices(self) -> None:
+        if self._mode == "library":
+            self._refresh_mic_button(rescan=True)
+
+    def _on_audio_inputs_changed(self) -> None:
+        if self._mode == "library":
+            self._refresh_mic_button(rescan=True)
+
     def _show_device_menu(self) -> None:
         if self._mode == "recording" or not self.mic_button._enabled:  # noqa: SLF001 - internal enabled state
             return
-        self._refresh_mic_button()
+        self._refresh_mic_button(rescan=True)
         menu = QMenu(self)
         if not self._devices:
             menu.addAction("未发现可用的麦克风").setEnabled(False)
@@ -1085,7 +1099,7 @@ class RecorderWindow(QMainWindow):
         except Exception as error:
             show_error(self, "无法开始录音", error)
             return
-        self._refresh_mic_button()
+        self._refresh_mic_button(rescan=True)
         device = self._preferred_device
         if device is None:
             error = AudioDeviceError(
@@ -1156,7 +1170,7 @@ class RecorderWindow(QMainWindow):
         self._apply_bottom_bar_mode(False)
         self.mic_button.set_enabled(True)
         self._recording_paused = False
-        self._refresh_mic_button()
+        self._refresh_mic_button(rescan=True)
 
     def _record_tick(self) -> None:
         if self._mode != "recording":
@@ -1562,7 +1576,7 @@ class RecorderWindow(QMainWindow):
         dialog = AdvancedSettingsDialog(self.context, self.theme, self)
         dialog.exec()
         if self._mode == "library":
-            self._refresh_mic_button()
+            self._refresh_mic_button(rescan=True)
             self.refresh_library(self._selected_id)
 
     def _trim_selected(self) -> None:

@@ -9,11 +9,14 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import pytest
 
+import recorder.audio.capture as capture_module
 from recorder.audio.capture import (
     AudioCapture,
     AudioDevice,
     CaptureState,
+    list_input_devices,
     select_input_device,
 )
 
@@ -160,3 +163,42 @@ def test_level_snapshot_tracks_peak_and_clipping(tmp_path: Path) -> None:
     assert raw_peak >= 0.99
     assert overload is True
     capture.discard()
+
+
+def test_list_input_devices_rescan_reinitializes_portaudio(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakePortAudio:
+        _initialized = 1
+
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def _terminate(self) -> None:
+            self.calls.append("terminate")
+            self._initialized -= 1
+
+        def _initialize(self) -> None:
+            self.calls.append("initialize")
+            self._initialized += 1
+
+        def query_hostapis(self) -> list[dict[str, object]]:
+            self.calls.append("hostapis")
+            return [{"name": "Windows WASAPI", "default_input_device": 0}]
+
+        def query_devices(self) -> list[dict[str, object]]:
+            self.calls.append("devices")
+            return [
+                {
+                    "name": "耳机 (Newmine)",
+                    "hostapi": 0,
+                    "max_input_channels": 2,
+                    "default_samplerate": 48000.0,
+                }
+            ]
+
+    fake = FakePortAudio()
+    monkeypatch.setattr(capture_module, "_sounddevice", lambda: fake)
+    devices = list_input_devices(rescan=True)
+    assert [device.name for device in devices] == ["耳机 (Newmine)"]
+    assert devices[0].is_default is True
+    assert fake.calls[:2] == ["terminate", "initialize"]
+    assert fake.calls[2:] == ["hostapis", "devices"]

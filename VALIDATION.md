@@ -91,3 +91,13 @@
 3. **Xet 下载进度体验**：Xet 下载期间 `.incomplete` 为 0 字节，MB 不更新；未缓存且未见到字节时，标签明确显示“正在下载本地转录模型…正在接收模型数据，完成前无法显示百分比，请保持窗口打开”，并继续递增已等待时间。HTTP 回退路径则实时显示已下载 MB。
 
 最终冻结 exe：`dist\Recorder.exe`，194,725,638 字节，SHA-256 `d3a970d323e9cae0ae170d4119758e8c092bfb7b24dc05c07c8f644c78f074ec`；归档含 FFmpeg、Qt、ctranslate2/av/tokenizers、hf_xet 元数据与 `faster_whisper/assets/silero_vad_v6.onnx`。自动测试 74 项全部通过。
+
+## 2026-12-25 蓝牙耳机热插拔修复与录音验证
+
+- 问题：程序启动后接入蓝牙耳机，菜单/底部设备不自动发现；重启程序才能看到。
+- 原因：PortAudio v19.7 的设备表在初始化后缓存；原界面只在启动、打开菜单等时机调用不重扫的查询，且没有周期性热插拔检测。
+- 修复：`list_input_devices(rescan=True)` 在无录音流时先 `_terminate()` 再 `_initialize()` 刷新端点表（实测约 37–43 ms）；RecorderWindow 连接 `QMediaDevices.audioInputsChanged` 并增加 5 秒 QTimer 兜底，仅在 `library` 模式重扫；打开麦克风菜单、开始/结束录音、关闭高级设置时也强制重扫。`capture_started` 日志补充设备名/索引。
+- 回归测试：新增 `test_list_input_devices_rescan_reinitializes_portaudio` 与 `test_mic_button_refresh_discovers_new_bt_default`，全套 **76 passed**。
+- 真实蓝牙耳机：本机 WASAPI 设备 `耳机 (Newmine)`（index 15，48000 Hz，2 通道）当前已连接。在最新冻结 exe 的底部麦克风菜单用真实点击+键盘选择后，标签变为“耳机 (Newmine)”，`settings.json` 的 `default_input_device` 持久化；点击录制约 3.2 秒并停止，日志确认 `device=耳机 (Newmine) device_index=15 samplerate=48000 channels=2`，保存 `录音 2026-12-25 21-31.m4a` 51,951 字节、3.260 秒、156,480 帧。FFmpeg 解码后峰值 0.01673、RMS 0.001069（-59.42 dBFS），每秒 RMS 均非零；主界面波形和“播放就绪...”正常。
+- 说明：没有实际物理断开/重连蓝牙耳机（避免破坏当前连接）；热插拔通过 PortAudio 重扫、Qt 信号路径和模拟“新默认蓝牙设备到来”回归测试验证，耳机录音为真实设备实测。
+- 最终 exe：`dist\Recorder.exe`，194,726,425 字节，SHA-256 `38c77d0b34886bebbeab07df0f2c73edc1a9796a2fe3593034c155770f36e461a`。

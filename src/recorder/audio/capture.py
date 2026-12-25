@@ -66,10 +66,22 @@ class CaptureResult:
     frames: int
 
 
-def list_input_devices() -> list[AudioDevice]:
-    """Enumerate input endpoints belonging to the Windows WASAPI host API."""
+def list_input_devices(*, rescan: bool = False) -> list[AudioDevice]:
+    """Enumerate WASAPI input endpoints; ``rescan`` refreshes PortAudio's device table.
+
+    PortAudio caches its endpoint list at initialization. Bluetooth headsets that arrive
+    after the application opened are only visible after PortAudio is restarted. Callers
+    must pass ``rescan=True`` only when no input stream is active.
+    """
 
     sd = _sounddevice()
+    if rescan:
+        try:
+            if getattr(sd, "_initialized", 0) > 0:
+                sd._terminate()
+            sd._initialize()
+        except Exception as error:
+            LOGGER.warning("portaudio_rescan_failed error=%s", type(error).__name__)
     try:
         hostapis = list(sd.query_hostapis())
         devices = list(sd.query_devices())
@@ -312,8 +324,10 @@ class AudioCapture:
                 ) from error
             self._save_manifest_locked("recording")
             LOGGER.info(
-                "capture_started session_id=%s samplerate=%s channels=%s noise_reduction=%s",
+                "capture_started session_id=%s device=%s device_index=%s samplerate=%s channels=%s noise_reduction=%s",
                 session_id,
+                device.name,
+                device.index,
                 samplerate,
                 channels,
                 noise_reduction,
