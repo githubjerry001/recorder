@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata
 
 PROJECT_ROOT = Path(SPECPATH).parent  # noqa: F821 - injected by PyInstaller
 SRC = PROJECT_ROOT / "src"
@@ -19,6 +19,10 @@ for package in ("imageio_ffmpeg", "faster_whisper"):
     datas += package_datas
     binaries += package_binaries
     hiddenimports += package_hidden
+
+# huggingface_hub decides whether to use Xet by checking the hf_xet distribution
+# metadata, not merely by importing the module. Keep the dist-info in the bundle.
+datas += copy_metadata("hf_xet")
 
 vendor_ffmpeg = PROJECT_ROOT / "vendor" / "ffmpeg" / "ffmpeg.exe"
 if vendor_ffmpeg.is_file():

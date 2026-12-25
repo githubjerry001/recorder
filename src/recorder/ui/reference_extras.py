@@ -811,7 +811,8 @@ class TranscriptDialog(QDialog):
             self.progress_label.setText("模型已下载，正在加载模型并识别语音…")
         elif not self._model_was_cached:
             self.progress_label.setText(
-                f"正在准备本地转录模型“{self._model_name}”… 已等待 {waited}。"
+                f"正在下载本地转录模型“{self._model_name}”… 已等待 {waited}。"
+                "正在接收模型数据，完成前无法显示百分比，请保持窗口打开。"
             )
         else:
             self.progress_label.setText(f"正在加载本地模型并识别… 已等待 {waited}。")

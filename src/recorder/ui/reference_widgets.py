@@ -952,11 +952,7 @@ class ReferenceListItem(QFrame):
         self.accent.setVisible(False)
         self.accent.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.accent.setStyleSheet(f"background-color: {theme.colors()['accent']}; border-radius: 2px;")
-        theme.changed.connect(
-            lambda _dark: self.accent.setStyleSheet(
-                f"background-color: {self._theme.colors()['accent']}; border-radius: 2px;"
-            )
-        )
+        theme.changed.connect(self._refresh_accent)
         layout.addWidget(self.accent, 0, Qt.AlignmentFlag.AlignVCenter)
         text_column = QVBoxLayout()
         text_column.setContentsMargins(0, 0, 0, 0)
@@ -982,6 +978,11 @@ class ReferenceListItem(QFrame):
         meta_row.addWidget(self.duration_label)
         text_column.addLayout(meta_row)
         layout.addLayout(text_column, 1)
+
+    def _refresh_accent(self, _dark: bool = False) -> None:
+        self.accent.setStyleSheet(
+            f"background-color: {self._theme.colors()['accent']}; border-radius: 2px;"
+        )
 
     def set_selected(self, selected: bool) -> None:
         """Show or hide the red left bar and selected card style."""

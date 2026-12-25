@@ -84,7 +84,7 @@ $env:PYTHONPATH = (Join-Path $PWD "src")
 .\.venv\Scripts\ruff.exe check src tests scripts
 ```
 
-当前自动化测试共 73 项，覆盖 SQLite 数据层、设置校验、WAV/FFmpeg 编码/导出/剪辑、五种录音格式、波形提取与聚合、文件命名/重命名/回收站/导入、崩溃恢复、剪辑备份撤销、本地转录缓存/状态/失败/取消、模型下载字节统计、标记弹层失效引用回归、剪辑对话框时间范围回归、AppxManifest 清单结构与 MSIX 资源回归，以及采集状态机和无死锁回归测试。测试中不连接真实麦克风；真实麦克风流由界面验证覆盖。
+当前自动化测试共 74 项，覆盖 SQLite 数据层、设置校验、WAV/FFmpeg 编码/导出/剪辑、五种录音格式、波形提取与聚合、文件命名/重命名/回收站/导入、崩溃恢复、剪辑备份撤销、本地转录缓存/状态/失败/取消、模型下载字节统计、已删除录音卡片不接收主题信号、标记弹层失效引用回归、剪辑对话框时间范围回归、AppxManifest 清单结构与 MSIX 资源回归，以及采集状态机和无死锁回归测试。测试中不连接真实麦克风；真实麦克风流由界面验证覆盖。
 
 已完成的实际运行验证（2026-12-25，Windows 11 Build 26300）：
 
@@ -138,7 +138,7 @@ scripts/                 启动、测试、资源生成、打包辅助脚本
 
 在项目根目录双击 `build_exe.bat` 即可生成**一个可直接运行的单文件 exe**：`dist\Recorder.exe`。脚本会自动创建 `.venv`（若不存在）、检查/安装 `.[build]` 依赖，并调用 `packaging\recorder_onefile.spec` 进行 PyInstaller onefile 打包；也支持 `build_exe.bat --no-pause` 用于非交互构建，构建日志默认显示在窗口中。
 
-本轮已实际运行该批处理并成功产出 `dist\Recorder.exe`：**194,682,921 字节**，SHA-256 `7122f8abde390f3fe1d852c3469012cdb205ad9dc7a36c5371d9267c2364453c`。单文件归档内已核对包含 `imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe`、`PySide6\plugins\platforms\qwindows.dll`、QtMultimedia、ctranslate2、tokenizers、av、hf_xet、`faster_whisper\assets\silero_vad_v6.onnx` 及 PYZ 中的 `faster_whisper` / 全部 Recorder 模块；目标电脑不需要安装 Python、`.venv` 或系统 FFmpeg。本地转录模型不随 exe 内置，首次转录时按选择下载到应用数据目录。应用数据根目录默认是 `%LOCALAPPDATA%\Recorder`；若当前 Windows 会话拒绝访问该目录，应用会自动回退到可写的数据目录（冻结版为 exe 旁 `RecorderData`，源码版为项目根 `RecorderData`，最后才是临时目录），避免启动时因 AppData 权限失败。
+本轮已实际运行该批处理并成功产出 `dist\Recorder.exe`：**194,725,638 字节**，SHA-256 `d3a970d323e9cae0ae170d4119758e8c092bfb7b24dc05c07c8f644c78f074ec`。单文件归档内已核对包含 `imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe`、`PySide6\plugins\platforms\qwindows.dll`、QtMultimedia、ctranslate2、tokenizers、av、hf_xet（含 `hf_xet-1.8.2.dist-info` 元数据）、`faster_whisper\assets\silero_vad_v6.onnx` 及 PYZ 中的 `faster_whisper` / 全部 Recorder 模块；目标电脑不需要安装 Python、`.venv` 或系统 FFmpeg。本地转录模型不随 exe 内置，首次转录时按选择下载到应用数据目录。应用数据根目录默认是 `%LOCALAPPDATA%\Recorder`；若当前 Windows 会话拒绝访问该目录，应用会自动回退到可写的数据目录（冻结版为 exe 旁 `RecorderData`，源码版为项目根 `RecorderData`，最后才是临时目录），避免启动时因 AppData 权限失败。
 
 **单文件临时目录修复与实测**：受限会话的 AppData Temp 不可写时，PyInstaller bootloader 曾弹框 `Could not create temporary directory!`。`packaging\recorder_onefile.spec` 现已设置 `runtime_tmpdir="."`，让单文件在启动时的当前目录创建 `_MEI...` 并在退出时清理（不再依赖不可写的 `%TEMP%`）。修复后在不覆盖 TEMP、不经过 `Start-Process` 的情况下，从 `dist` 直接启动同一个 exe，成功看到 bootloader 与 Recorder 子进程、`dist\_MEI...` 解压目录、RecorderData 日志和“录音机”主窗口（识别到麦克风）。随后**只复制 Recorder.exe** 到另一个不含其他文件的目录再次启动，窗口、麦克风、日志与解压同样正常，证明它不依赖项目目录或 `.venv`。
 
@@ -146,7 +146,9 @@ scripts/                 启动、测试、资源生成、打包辅助脚本
 
 **转录等待与下载进度（2026-12-25 修复）**：`small` 模型首次下载为 483,546,902 字节（约 461 MB），实测耗时约 3 分钟；期间旧界面只显示“正在准备本地转录…”，容易误以为卡死。转录弹窗现在每 0.5 秒读取 Hugging Face 的 `.incomplete` 文件，实时显示模型名、已下载大小和已等待时间，下载完成后切换为“正在加载模型并识别语音…”，识别阶段继续显示百分比；取消请求也会在进入推理前再次检查。单文件构建已加入 `hf_xet`（`pyproject.toml` 与两个 PyInstaller spec 的 hiddenimports），冻结包内确认存在 `hf_xet\hf_xet.pyd`，避免再次回退到慢速普通 HTTP。模型缓存后，已对 14.82 秒录音完成真实 `small` 模型推理（3 段带时间戳文本写入数据库并显示在转录文本弹窗中）；重建后的 exe 重新打开该弹窗显示“已在本机完成转录”。现有 73 项测试全部通过（新增下载字节统计测试）。
 
-**冻结包 VAD 资源修复（2026-12-25）**：上一版单文件 exe 在推理时因缺少 `faster_whisper\assets\silero_vad_v6.onnx` 报 `NoSuchFile`，界面显示“本地转录失败”。两个 PyInstaller spec 现在都通过 `collect_all("faster_whisper")` 收集其资源；重建后的单文件归档已确认包含该 ONNX 文件。实际在冻结 exe 的转录弹窗点击“重试转录”，日志显示 `VAD filter removed 00:03.952`、`Detected language 'zh' with probability 0.92`、`transcription_completed segments=3`，约 9 秒后界面显示“已在本机完成转录”。自动测试仍为 73 项，全部通过。
+**冻结包 VAD 资源修复（2026-12-25）**：上一版单文件 exe 在推理时因缺少 `faster_whisper\assets\silero_vad_v6.onnx` 报 `NoSuchFile`，界面显示“本地转录失败”。两个 PyInstaller spec 现在都通过 `collect_all("faster_whisper")` 收集其资源；重建后的单文件归档已确认包含该 ONNX 文件。实际在冻结 exe 的转录弹窗点击“重试转录”，日志显示 `VAD filter removed 00:03.952`、`Detected language 'zh' with probability 0.92`、`transcription_completed segments=3`，约 9 秒后界面显示“已在本机完成转录”。自动测试（当时 73 项）全部通过。
+
+**全面回归审计（2026-12-25 晚）**：冻结 exe 在独立数据目录中重新验证了实际录音 4.33 秒（暂停/继续/停止保存）、播放/暂停/跳回起点、两个标记、`small` 转录 1 段、设置页格式/质量/主题选项、深色与浅色切换、高级设置降噪持久化；另外用真实文件重命名/导出 WAV+M4A/再导入/剪辑 2 秒/撤销/回收站删除均通过。审计中发现并修复了切换主题后已删除录音卡片仍收到 `theme.changed` 导致 `Internal C++ object already deleted` 的崩溃（改为 QObject 绑定方法并新增回归测试）。还补齐 `hf_xet` 的 dist-info 元数据，冻结 exe 日志确认启用 `xet-read-token`，并首次实际下载 tiny 模型（进度文案显示已等待时间和已下载 MB，下载完成后识别成功）；无缓存时 Xet 阶段字节未写入 `.incomplete`，界面显示“正在下载…正在接收模型数据”及递增等待时间。最终 74 项测试通过。
 
 该 exe 尚未代码签名。本机经用户明确授权，通过 UAC 提权关闭了“检查应用和文件”（`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SmartScreenEnabled=Off`、`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppHost\EnableWebContentEvaluation=0`、策略 `EnableSmartScreen=0`），Windows 安全中心显示该开关为关闭，随后直接启动成功。关闭前该检查会拦截这个 exe。复制到**其他电脑**后若该电脑的 SmartScreen 仍开启，请先签名或按同样方式关闭该电脑的应用检查；本机当前已关闭，可在 Windows 安全中心重新开启。
 

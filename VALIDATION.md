@@ -55,3 +55,39 @@
 7. 默认窗口物理尺寸已与系统参考对齐（本应用实测 2047×1343，系统 2048×1343；截图均为 1596×1047），主要控件位置按同一尺度校准。保留 Qt 原生标题栏导致标题图标/标题比系统自定义标题栏略靠左；设置页返回箭头仍位于内容区左上角，未移入标题栏内。
 
 **结论：** 源码版 Recorder v1.0 可运行，核心录音/播放/列表/标记/剪辑/导出/管理/转录/设置流程通过自动化与实机验证；由于签署/安装验证、冻结包运行、冷启动目标与长录音基准未完成，不能声称整个目标已完全达成。
+
+## 2026-12-25 全面功能审计（冻结单文件 exe）
+
+以下为该轮最新实测，补充并更新早先“冻结包运行时未验证”的旧状态。使用 `.artifacts\audit-data` 等独立数据目录，未动正式录音库。
+
+### 自动检查
+
+- `ruff check src tests scripts`：通过
+- `python -m compileall -q src tests scripts`：通过
+- `pytest -q -o addopts=""`：**74 passed**（新增已删除录音卡片主题信号回归）
+
+### 冻结 exe 实际运行
+
+| 功能 | 实测操作与结果 | 结果 |
+|---|---|---|
+| 启动/空库 | 独立数据根启动最新单文件 exe；空库提示、麦克风（Surface High Definition Audio）识别、禁用态播放/标记按钮正确；保存目录自动回退 `audit-data\Recordings` | 通过 |
+| 录音 | 点击开始→约 1.8 秒暂停→继续约 1.8 秒→停止；底部暂停按钮切为“继续录制”，计时暂停/恢复正确；生成 4.33 秒 AAC 文件 71,641 字节；列表、波形、缓存清理正常 | 通过 |
+| 播放控制 | 播放 1.4 秒后当前计时 00:00:00.69、按钮变“暂停”；暂停 700ms 后计时保持 0.95；点“跳转到开始”回 00:00:00.00 | 通过 |
+| 标记 | 在 0 秒和 1.13 秒各添加一个；界面显示两个红点；数据库 Markers=2（0.0、1.137），录音/波形/峰值均存在 | 通过 |
+| 转录（small） | 在冻结 exe 的转录弹窗点击“开始转录”；计时从 0:00 递增到 0:08，约 9 秒后显示“已在本机完成转录”；生成 1 段文本并写库（status=1）；日志确认 VAD filter、语言检测 zh、transcription_completed | 通过 |
+| 设置页 | 通过更多菜单进入设置；录制格式卡展开显示 AAC/MP3/WMA/FLAC/WAV，音频质量显示自动/最佳/高/中等，主题显示浅色/深色/系统；真实点击深色后主题变暗并持久化 theme=dark，点击浅色恢复亮色 | 通过（修复后） |
+| 高级设置 | Ctrl+, 打开：保存位置、默认麦克风、自动降噪、转录语言、本地模型 small、播放音量 80；Toggle 降噪并“完成”后 settings.json noise_reduction=true | 通过 |
+| 重命名 | `rename_recording` 后数据库 DisplayName=质检重命名，磁盘文件同名，旧文件消失，2 个标记保留 | 通过 |
+| 导出 | 导出真实 WAV（381,984 字节、mono 44.1 kHz、4.33 秒）与 M4A（71,641 字节） | 通过 |
+| 导入 | 把导出的 WAV 重新导入，新增第二条 Recording、格式 wav、时长 4.33、波形存在且不重复 | 通过 |
+| 剪辑/撤销 | `clip.trim(0.5, 2.5)` 得 2.0 秒文件；0 秒标记被移除，1.137 秒标记移位到 0.637 秒；转录状态清为未转录；undo 后恢复 4.33 秒、2 个原标记、转录 SUCCESS 及 51 字符文本，can_undo=False | 通过 |
+| 删除 | 删除导入的 WAV：文件被送入回收站（原路径消失），数据库记录移除，剩余 1 条 | 通过 |
+| 模型下载 | 全新空模型缓存、tiny：确认框→下载；UI 显示“正在准备模型…已等待”然后“正在下载…已下载 10.0/20.0/…/70.0 MB”；约 3 分钟下载完，VAD+语言检测+转录完成。最终启用 hf_xet 后日志出现 `xet-read-token`，完整下载/转录也成功 | 通过（较慢网络约3分钟） |
+
+### 本轮发现并修复
+
+1. **主题切换崩溃**：切换主题时报 `RuntimeError: libshiboken: Internal C++ object (PySide6.QtWidgets.QFrame) already deleted.` 并弹“Recorder 遇到未预期错误”。原因是 `ReferenceListItem` 用捕获 self 的 lambda 订阅长期存活的 `theme.changed`，列表刷新后旧卡片已删除仍被回调。已改为绑定方法 `_refresh_accent`（对象销毁自动断开），新增回归测试并验证冻结 exe 浅↔深切换、设置页关闭不再报错。
+2. **hf_xet 实际未启用**：仅 hiddenimports `hf_xet` 时冻结包日志仍显示 `hf_xet package is not installed`。已将 `copy_metadata("hf_xet")` 加入两个 spec；归档确认包含 `hf_xet-1.8.2.dist-info/METADATA`，冻结 exe 新下载日志出现 `xet-read-token`。
+3. **Xet 下载进度体验**：Xet 下载期间 `.incomplete` 为 0 字节，MB 不更新；未缓存且未见到字节时，标签明确显示“正在下载本地转录模型…正在接收模型数据，完成前无法显示百分比，请保持窗口打开”，并继续递增已等待时间。HTTP 回退路径则实时显示已下载 MB。
+
+最终冻结 exe：`dist\Recorder.exe`，194,725,638 字节，SHA-256 `d3a970d323e9cae0ae170d4119758e8c092bfb7b24dc05c07c8f644c78f074ec`；归档含 FFmpeg、Qt、ctranslate2/av/tokenizers、hf_xet 元数据与 `faster_whisper/assets/silero_vad_v6.onnx`。自动测试 74 项全部通过。
