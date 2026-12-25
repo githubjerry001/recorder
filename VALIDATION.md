@@ -109,3 +109,14 @@
 - 生成的 exe 已用独立数据根实际启动：主窗口正常，空库提示与 Surface 麦克风可见；归档内确认包含 FFmpeg、QtMultimedia、ctranslate2/av/tokenizers、hf_xet 及 dist-info、faster_whisper VAD ONNX。
 - 依赖集收窄为 `PySide6-Essentials` + `PySide6-Addons`，不再拉取不用的 WebEngine/PDF，exe 体积由 194.7 MB 降至约 190.4 MB。安装脚本优先 `uv pip install`（设置 `UV_HTTP_TIMEOUT=600`，复用缓存），失败或不存在的机器回退到 pip；去掉无意义的 `pip install --upgrade pip`。
 - 本机到默认 PyPI 很慢，全新克隆测试使用环境变量 `UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple` 指定可用镜像后成功。另一台机器首次运行需联网下载依赖，若使用 uv 且访问默认 PyPI 慢，可同样设置该环境变量；只用 pip 时遵循本机 pip 镜像配置。
+
+## 2026-12-25 粤语转录支持与验证
+
+- **自动化检查**：`pytest -q -o addopts=""` **78 passed**（新增设置持久化与粤语转录参数回归各一项）；`ruff check src tests scripts`、`python -m compileall -q src tests scripts` 均通过。
+- **设置与界面**：`transcription_language` 的可选项由 `auto / zh / en` 扩展为 `auto / zh / yue / en`。在源码版高级设置中确认下拉框显示「粤语」且说明为「自动检测，或固定为简体中文 / 粤语 / English。」；用键盘将下拉框切到「简体中文」再切回「粤语」，每次都写入隔离目录的 `settings.json`（分别观测到 `zh`、`yue`）。
+- **实现选择**：调查发现内置 `tiny/base/small` 模型的词表输出语言数为 99，而 faster-whisper 的完整语言表有 100 项；强行传 `language="yue"` 对这些模型会得到空结果或异常输出。因此 `yue` 选项内部使用模型支持的 `language="zh"`，并传入粤语口语提示词，日志同时记录实际 `language=zh` 与 `requested_language=yue`。`auto` 保持不加提示词的自动检测；`zh` 保持简体普通话提示词；`en` 等其它语言保持直接使用对应的受支持语言代码。
+- **真实 TTS 输入**：使用 Edge TTS 7.4.2（最终构建不依赖、不联网调用它）合成三条 `zh-HK` 语音样本：9.62 秒天气、7.8 秒早晨对话、10.2 秒问路；用 FFmpeg 解码为 16 kHz 单声道 WAV 后由已缓存的真实 `small` 模型识别。三者使用最终提示词后均输出繁体字粤语口语文本；不传提示词时其中一条变成普通话改写，说明该提示词对固定粤语选项是必要的。不同提示词版本的对比结果保存在 `.artifacts` 临时实验中，不纳入产品依赖。
+- **界面端到端**：在隔离数据目录准备上述三条样本，通过源码版界面选中 10.2 秒问路样本，点击「开始转录」；进度等待计时从 `0:00` 更新到 `0:09`，随后界面显示「已在本机完成转录」，出现三段可点击时间戳文本：「請問地鐵站喺邊度呀?」「行過前面兩個街口就見到啦。」「多謝你幫手。」。识别结果与合成文稿仅有「喇→啦」的用字差异，属于语音识别精度范围。
+- **日志**：同一次转录记录 `Processing audio with duration 00:10.200`、`VAD filter removed 00:00.000 of audio`、`transcription_completed recording_id=bd9355e1-954f-462a-873e-a021eaf51ee6 segments=3 language=zh requested_language=yue`，证明界面选的粤语参数抵达了真实推理并正常写回结果。
+- **重建冻结 exe 复测**：`build_exe.bat --no-pause` 退出码 0，生成 `dist\Recorder.exe` **194,727,140 字节**，SHA-256 `f12cc0a2091fbaf49a99a9fdf75d3ed9d49f5bed626c358fc5f8e7653d5d783e`。用全新的 `.artifacts\yue-exe-data`（三条 TTS 样本、`transcription_language=yue`、不复制任何旧转录缓存）启动重建后的 exe，在「转录文本」弹窗点击「开始转录」；进度从 `0:01` 递增到 `0:07`，约 9 秒后显示「已在本机完成转录」及上述三段繁体口语文本，截图保存在 `docs/screenshots/cantonese-transcript.png`。冻结版日志记录 `transcription_completed recording_id=e55f0720-6889-4023-84a5-01e73b1a6ede segments=3 language=zh requested_language=yue`，关闭弹窗和主窗口均正常。
+- **范围说明**：以上验证输入为神经 TTS 合成粤语，不是不同年龄、口音和噪声条件下的真人现场录音；不能据此保证任意粤语录音的逐字准确率。粤语选项固定输出繁体口语（包含「唔該、喺、嘅、咗」等用词），不把繁体转为简体；`auto` 检测到粤语时仍可能按模型默认行为输出简体或混合用字。

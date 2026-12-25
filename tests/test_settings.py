@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from recorder.paths import default_recordings_dir
-from recorder.services.settings import AppSettings, SettingsService
+from recorder.services.settings import TRANSCRIPTION_LANGUAGE_OPTIONS, AppSettings, SettingsService
 
 
 def test_defaults_are_absolute_and_normalized(tmp_path: Path) -> None:
@@ -85,6 +85,15 @@ def test_corrupt_json_falls_back_to_defaults(tmp_path: Path) -> None:
     path.write_text("{not valid json", encoding="utf-8")
     settings = SettingsService(path).current
     assert settings == AppSettings().normalized()
+
+
+def test_cantonese_language_option_persists_and_reloads(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    service = SettingsService(path)
+    saved = service.update(transcription_language="yue")
+    assert saved.transcription_language == "yue"
+    assert SettingsService(path).current.transcription_language == "yue"
+    assert ("yue", "粤语") in TRANSCRIPTION_LANGUAGE_OPTIONS
 
 
 def test_unknown_setting_is_rejected(tmp_path: Path) -> None:

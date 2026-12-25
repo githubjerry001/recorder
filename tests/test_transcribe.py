@@ -124,6 +124,25 @@ def test_failed_transcription_sets_failed_status_and_preserves_previous_cache(
     assert not list(service.cache_dir.glob("*.wav"))
 
 
+def test_cantonese_uses_supported_zh_token_with_cantonese_prompt(
+    tmp_path: Path, ffmpeg: FFmpeg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_fake_model(monkeypatch)
+    service, database, recording_id, _settings = make_service(tmp_path, ffmpeg)
+    settings = AppSettings(transcription_language="yue", transcription_model="small")
+    service.transcribe(recording_id, settings)
+    call = FakeWhisperModel.calls[0]
+    # tiny/base/small do not have the 100th "yue" token; passing it returns zero segments.
+    assert call["language"] == "zh"
+    assert call["model"] == "small"
+    assert "廣東話" in call["initial_prompt"] and "粵語口語" in call["initial_prompt"]
+    assert "唔該" in call["initial_prompt"] and "而家" in call["initial_prompt"]
+    assert "普通话" not in call["initial_prompt"]
+    updated = database.get_recording(recording_id)
+    assert updated is not None and updated.transcript_status == TranscriptStatus.SUCCESS
+    assert len(updated.segments) == 2
+
+
 def test_cancelled_transcription_does_not_mark_failed(
     tmp_path: Path, ffmpeg: FFmpeg, monkeypatch: pytest.MonkeyPatch
 ) -> None:

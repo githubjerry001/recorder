@@ -21,6 +21,14 @@ from recorder.services.settings import AppSettings
 
 LOGGER = logging.getLogger(__name__)
 
+_SIMPLIFIED_MANDARIN_PROMPT = "以下是普通话的句子，请使用简体中文。"
+# tiny/base/small ship a 99-language decoder and do not contain the newer "yue" token.
+# Passing language="yue" makes them return no segments, so Cantonese is decoded with the
+# supported "zh" token and a colloquial-Cantonese prompt that keeps words such as 唔該/睇下/而家.
+_CANTONESE_PROMPT = (
+    "呢段係廣東話錄音，請用粵語口語同繁體字轉寫：唔該、係、咗、嘅、喺、睇、而家。"
+)
+
 
 def read_16k_mono_samples(path: str | Path) -> np.ndarray:
     """Read the decoder's 16 kHz mono PCM16 WAV into normalized float32 samples."""
@@ -135,12 +143,23 @@ class TranscriptionService:
                     compute_type="int8",
                     download_root=str(self.models_dir),
                 )
-                language = None if settings.transcription_language == "auto" else settings.transcription_language
-                # Whisper's zh token may emit Traditional Chinese; when the user explicitly
-                # selects "简体中文", steer decoding with a Simplified-Chinese Mandarin prompt.
-                initial_prompt = (
-                    "以下是普通话的句子，请使用简体中文。" if language == "zh" else None
-                )
+                requested_language = settings.transcription_language
+                if requested_language == "auto":
+                    language = None
+                    initial_prompt = None
+                elif requested_language == "yue":
+                    # The bundled tiny/base/small models only support 99 language tokens;
+                    # "yue" is token 100 and makes those models return an empty transcript.
+                    language = "zh"
+                    initial_prompt = _CANTONESE_PROMPT
+                elif requested_language == "zh":
+                    # Whisper's zh token may emit Traditional Chinese; steer the explicit
+                    # Simplified-Chinese choice with a Mandarin prompt.
+                    language = "zh"
+                    initial_prompt = _SIMPLIFIED_MANDARIN_PROMPT
+                else:
+                    language = requested_language
+                    initial_prompt = None
                 # faster-whisper accepts a float32 16 kHz mono array directly. Passing decoded
                 # samples avoids decoding the file a second time through PyAV, whose keyword
                 # arguments can drift between PyAV releases.
@@ -193,10 +212,11 @@ class TranscriptionService:
             if progress_callback is not None:
                 progress_callback(1.0)
             LOGGER.info(
-                "transcription_completed recording_id=%s segments=%s language=%s",
+                "transcription_completed recording_id=%s segments=%s language=%s requested_language=%s",
                 recording_id,
                 len(temporary_result),
                 detected_language,
+                requested_language,
             )
             return TranscriptionResult(temporary_result, detected_language, 1.0)
         except RecorderError as error:

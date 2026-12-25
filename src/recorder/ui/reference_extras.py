@@ -40,6 +40,7 @@ from recorder.models import (
     format_size,
 )
 from recorder.services.files import export_recording, human_datetime, make_safe_filename_stem, trash_recording
+from recorder.services.settings import TRANSCRIPTION_LANGUAGE_OPTIONS
 from recorder.services.transcribe import incomplete_model_bytes
 from recorder.ui.dialogs import confirm, describe_error, show_error, show_info
 from recorder.ui.theme import ThemeManager
@@ -169,10 +170,10 @@ class AdvancedSettingsDialog(QDialog):
         layout = QHBoxLayout(wrapper)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        layout.addWidget(self._row_label("转录语言", "自动检测，或固定为简体中文 / English。"), 1)
+        layout.addWidget(self._row_label("转录语言", "自动检测，或固定为简体中文 / 粤语 / English。"), 1)
         self.language_combo = QComboBox()
         self.language_combo.setMinimumWidth(210)
-        for label, value in (("自动检测", "auto"), ("简体中文", "zh"), ("English", "en")):
+        for value, label in TRANSCRIPTION_LANGUAGE_OPTIONS:
             self.language_combo.addItem(label, value)
         self.language_combo.currentIndexChanged.connect(self._language_changed)
         layout.addWidget(self.language_combo)

@@ -16,7 +16,13 @@ LOGGER = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 THEMES = ("system", "light", "dark")
-TRANSCRIPTION_LANGUAGES = ("auto", "zh", "en")
+TRANSCRIPTION_LANGUAGE_OPTIONS = (
+    ("auto", "自动检测"),
+    ("zh", "简体中文"),
+    ("yue", "粤语"),
+    ("en", "English"),
+)
+TRANSCRIPTION_LANGUAGES = tuple(value for value, _label in TRANSCRIPTION_LANGUAGE_OPTIONS)
 TRANSCRIPTION_MODELS = ("tiny", "base", "small")
 RECORDING_FORMATS = ("aac", "mp3", "wma", "flac", "wav")
 AUDIO_QUALITIES = ("auto", "best", "high", "medium")
