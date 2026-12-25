@@ -101,3 +101,11 @@
 - 真实蓝牙耳机：本机 WASAPI 设备 `耳机 (Newmine)`（index 15，48000 Hz，2 通道）当前已连接。在最新冻结 exe 的底部麦克风菜单用真实点击+键盘选择后，标签变为“耳机 (Newmine)”，`settings.json` 的 `default_input_device` 持久化；点击录制约 3.2 秒并停止，日志确认 `device=耳机 (Newmine) device_index=15 samplerate=48000 channels=2`，保存 `录音 2026-12-25 21-31.m4a` 51,951 字节、3.260 秒、156,480 帧。FFmpeg 解码后峰值 0.01673、RMS 0.001069（-59.42 dBFS），每秒 RMS 均非零；主界面波形和“播放就绪...”正常。
 - 说明：没有实际物理断开/重连蓝牙耳机（避免破坏当前连接）；热插拔通过 PortAudio 重扫、Qt 信号路径和模拟“新默认蓝牙设备到来”回归测试验证，耳机录音为真实设备实测。
 - 最终 exe：`dist\Recorder.exe`，194,726,425 字节，SHA-256 `38c77d0b34886bebbeab07df0f2c73edc1a9796a2fe3593034c155770f36e461a`。
+
+## 2026-12-25 全新 GitHub 克隆 compile.bat 编译验证
+
+- 从 `https://github.com/githubjerry001/recorder.git` 最新提交 `74ba60e` 全新克隆到 `.artifacts\clone-compile-check`；确认初始没有 `.venv`、`dist`、`build`。
+- 运行 `compile.bat --no-pause`（转发 `build_exe.bat`）：退出码 0；自动创建 `.venv`、安装依赖、运行 PyInstaller；生成 `dist\Recorder.exe` **190,364,791 字节**，SHA-256 `79e0d9aae8cae26c000007c0e96adad4393cfb46bd8f0afaf38940c79f558b1d`。
+- 生成的 exe 已用独立数据根实际启动：主窗口正常，空库提示与 Surface 麦克风可见；归档内确认包含 FFmpeg、QtMultimedia、ctranslate2/av/tokenizers、hf_xet 及 dist-info、faster_whisper VAD ONNX。
+- 依赖集收窄为 `PySide6-Essentials` + `PySide6-Addons`，不再拉取不用的 WebEngine/PDF，exe 体积由 194.7 MB 降至约 190.4 MB。安装脚本优先 `uv pip install`（设置 `UV_HTTP_TIMEOUT=600`，复用缓存），失败或不存在的机器回退到 pip；去掉无意义的 `pip install --upgrade pip`。
+- 本机到默认 PyPI 很慢，全新克隆测试使用环境变量 `UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple` 指定可用镜像后成功。另一台机器首次运行需联网下载依赖，若使用 uv 且访问默认 PyPI 慢，可同样设置该环境变量；只用 pip 时遵循本机 pip 镜像配置。
